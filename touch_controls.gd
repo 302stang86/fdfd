@@ -12,7 +12,7 @@ const LOOK_RESPONSE := 24.0
 const LOOK_MAX_RATE := 3200.0
 const LOOK_EVENT_LIMIT := 90.0
 const LOOK_BACKLOG_LIMIT := 160.0
-const BUTTONS := ["FIRE_LEFT", "FIRE_RIGHT", "AIM", "CROUCH", "JUMP", "DOOR", "SWAP", "SIDE", "MENU"]
+const BUTTONS := ["FIRE_LEFT", "FIRE_RIGHT", "AIM", "CROUCH", "JUMP", "DOOR", "SWAP", "SIDE", "SPRINT", "MENU"]
 
 var fingers := {}
 var move := Vector2.ZERO
@@ -48,8 +48,9 @@ func update_insets() -> void:
 	var window := DisplayServer.window_get_size()
 	if safe.size.x <= 0 or window.x <= 0:
 		return
-	inset_left = clampf(safe.position.x, 0.0, MAX_EDGE_INSET)
-	inset_right = clampf(float(window.x) - safe.end.x, 0.0, MAX_EDGE_INSET)
+	var ratio := size.x / float(window.x)
+	inset_left = clampf(safe.position.x * ratio, 0.0, MAX_EDGE_INSET)
+	inset_right = clampf((float(window.x) - safe.end.x) * ratio, 0.0, MAX_EDGE_INSET)
 
 func clear_input() -> void:
 	fingers.clear()
@@ -65,14 +66,14 @@ func _notification(what: int) -> void:
 		clear_input()
 
 func control_scale() -> float:
-	return clampf(minf(size.x / 680.0, size.y / 480.0), 0.40, 1.5)
+	return clampf(minf((size.x - inset_left - inset_right) / 680.0, size.y / 480.0), 0.40, 1.5)
 
 func button_radius(action: String) -> float:
 	match action:
 		"JUMP": return 54.0
 		"FIRE_LEFT", "FIRE_RIGHT": return 46.0
 		"AIM": return 44.0
-		"CROUCH", "DOOR", "SWAP", "SIDE": return 40.0
+		"CROUCH", "DOOR", "SWAP", "SIDE", "SPRINT": return 40.0
 		"MENU": return 30.0
 		_: return BUTTON_RADIUS
 
@@ -88,6 +89,7 @@ func button_center(action: String) -> Vector2:
 		"DOOR": return Vector2(right - 72 * factor, size.y - 300 * factor)
 		"SWAP": return Vector2(right - 188 * factor, size.y - 310 * factor)
 		"SIDE": return Vector2(right - 72 * factor, size.y - 404 * factor)
+		"SPRINT": return Vector2(inset_left + 215 * factor, size.y - 97 * factor)
 		_: return Vector2(right - 64 * factor, 59 * factor)
 
 func move_center() -> Vector2:
@@ -214,7 +216,7 @@ func register_look_tap() -> void:
 func _draw() -> void:
 	var factor := control_scale()
 	var radius := MOVE_RADIUS * factor
-	var center := move_center()
+	var center := move_origin if held("move") else move_center()
 	draw_circle(center, radius, Color("#18252b9e"))
 	draw_arc(center, radius, 0, TAU, 40, Color("#ffffff89"), 2.0, true)
 	draw_circle(center + move * radius * 0.7, 22 * factor, Color("#97d8d8d0"))

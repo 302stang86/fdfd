@@ -30,6 +30,9 @@ const WALLS := {
 	"build_wall_tile": {"label": "Ceramic wall", "h": PARTS.STORY_HEIGHT, "part": true, "t": 0.24},
 	"build_doorway": {"label": "Open doorway", "h": PARTS.STORY_HEIGHT, "part": true, "t": 0.24},
 	"build_window": {"label": "Open window wall", "h": PARTS.STORY_HEIGHT, "part": true, "t": 0.24},
+	"build_window_glass": {"label": "Breakable glass window", "h": PARTS.STORY_HEIGHT, "part": true, "t": 0.24},
+	"build_window_damaged": {"label": "Damaged glass window", "h": PARTS.STORY_HEIGHT, "part": true, "t": 0.24},
+	"build_window_reinforced": {"label": "Reinforced glass window", "h": PARTS.STORY_HEIGHT, "part": true, "t": 0.24},
 	"build_collapsed": {"label": "Partially collapsed brick", "h": PARTS.STORY_HEIGHT, "part": true, "t": 0.24},
 }
 const ROADS := {
@@ -644,7 +647,8 @@ static func valid_published(layout: Dictionary) -> bool:
 					return false
 				if item.has("length") and (not bounded_number(item["length"], 24.0) or item["length"] < 0.5):
 					return false
-				if item.get("light_mode", 0) not in [0, 1, 2]:
+				var light_mode = item.get("light_mode", 0)
+				if not bounded_number(light_mode, 2.0) or float(light_mode) < 0.0 or float(light_mode) != floorf(float(light_mode)):
 					return false
 			"wall", "road", "slab", "pond":
 				var kind: String = item["k"]

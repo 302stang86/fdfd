@@ -32,6 +32,7 @@ const URBAN_MAP := 2
 const URBAN_BORDER := preload("res://urban_border.gd")
 const ARENA_EDGE := ARENA_SIZE / 2.0
 const ROSTER := preload("res://character_roster.gd")
+const CROWD := preload("res://crowd.gd")
 const DEV_BOT := preload("res://dev_bot.gd")
 const BOT_AI := preload("res://bot_ai.gd")
 const BOT_MODEL := preload("res://bot_model.gd")
@@ -43,6 +44,7 @@ const SUPPLY_DROPS := preload("res://supply_drops.gd")
 const MAP_LAYOUT := preload("res://map_layout.gd")
 const SPLAT_SECONDS := 4.0
 const PAINT_SPLAT := preload("res://paint_splat.gd")
+const DESTRUCT := preload("res://destructible_prop.gd")
 const LAUNCHER_SPLIT_DISTANCE := 1.0
 const LAUNCHER_SPREAD_RADIUS := 0.34
 const PROJECTILE_VOLLEY_HIT_CAP := 1
@@ -103,6 +105,9 @@ const FALL_DAMAGE_DROP := FALL_STORY * 3.0 - 0.1
 const FALL_WARNING_DROP := FALL_STORY * 2.0 - 0.1
 var primary_id := -1
 var ammo_store := {}
+var stamina := 100.0
+var sprint_locked := false
+const SPRINT_SPEED := 7.0
 var map_id := 0
 var menu_preview := false
 var outfit_color := Color("#63774b")
@@ -111,6 +116,8 @@ var arena_edge := ARENA_EDGE
 var active_outline := PackedVector2Array()
 var cheats: Dictionary = {} # set by the menu once cheat mode is unlocked
 var shot_audio: AudioStreamPlayer
+const SPATIAL_AUDIO := preload("res://arena_spatial_audio.gd")
+var spatial_audio: SPATIAL_AUDIO
 
 func magazine_size() -> int:
 	return MAGAZINES[marker_id]
@@ -123,6 +130,15 @@ var crouched := false
 var camera: Camera3D
 var marker_view: MARKER_VIEW
 var hud: Label
+var compass_label: Label
+var damage_label: Label
+var damage_left := 0.0
+var minimap: Control
+var slide_left := 0.0
+var lean_offset := 0.0
+var slide_direction := Vector3.ZERO
+var was_crouch_held := false
+var damage_source := Vector3.ZERO
 var loss_popup: ColorRect
 var return_button: Button
 var hit_circles: Array[Panel] = []
@@ -141,6 +157,7 @@ var respawn_number: Label
 var countdown_left := COUNTDOWN_DURATION
 var go_left := 0.0
 var bots: Array[CharacterBody3D] = []
+var crowd: CROWD
 var online_client: JavaScriptObject
 var online_host := false
 var online_coop := false
@@ -287,6 +304,8 @@ func _ready() -> void:
 	camera.add_child(marker_view)
 	marker_view.build(marker_id, outfit_color)
 	create_shot_audio()
+	spatial_audio = SPATIAL_AUDIO.new()
+	add_child(spatial_audio)
 	var overlay := CanvasLayer.new()
 	add_child(overlay)
 	scope_view = SCOPE_VIEW.new()
@@ -301,6 +320,34 @@ func _ready() -> void:
 	hud.add_theme_constant_override("outline_size", 6)
 	overlay.add_child(hud)
 	create_hit_counter(overlay)
+	minimap = preload("res://combat_minimap.gd").new()
+	minimap.arena = self
+	overlay.add_child(minimap)
+	minimap.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	minimap.offset_left = -150
+	minimap.offset_right = -14
+	minimap.offset_top = 14
+	minimap.offset_bottom = 150
+	compass_label = Label.new()
+	compass_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	compass_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	compass_label.add_theme_font_size_override("font_size", 17)
+	compass_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	compass_label.add_theme_constant_override("outline_size", 5)
+	overlay.add_child(compass_label)
+	compass_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	compass_label.offset_top = -54
+	compass_label.offset_bottom = -28
+	damage_label = Label.new()
+	damage_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	damage_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	damage_label.add_theme_color_override("font_color", Color("#ff4b4b"))
+	damage_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	damage_label.add_theme_constant_override("outline_size", 5)
+	overlay.add_child(damage_label)
+	damage_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	damage_label.offset_top = 78
+	damage_label.offset_bottom = 105
 	crosshair = CROSSHAIR.new()
 	crosshair.style_index = crosshair_style
 	crosshair.ink = crosshair_color
@@ -326,6 +373,7 @@ func _ready() -> void:
 	add_child(supplies)
 	objectives = OBJECTIVES.new(self)
 	bot_ai = BOT_AI.new(self, difficulty)
+	crowd = CROWD.new(self)
 	if online_client == null or map_id > URBAN_MAP:
 		bot_ai.bake_map()
 		var navigation_map := bot_ai.nav_region.get_navigation_map()
@@ -422,7 +470,7 @@ func actor(point: Vector3, is_bot: bool = false, team: int = 0, skin: int = 0) -
 	add_child(body)
 	body.position = point
 	body.floor_snap_length = 0.35
-	body.collision_mask |= MAP_LAYOUT.PARTS.WINDOW_BARRIER | PONDS.WALK_BARRIER
+	body.collision_mask |= MAP_LAYOUT.PARTS.WINDOW_BARRIER | PONDS.WALK_BARRIER | DESTRUCT.GLASS_LAYER
 	return body
 
 func add_bot_part(body: CharacterBody3D, point: Vector3, dimensions: Vector3) -> void:
@@ -484,7 +532,7 @@ func clear_spawn_points(deterministic := false) -> Array[Vector3]:
 	clearance.size = Vector3(1.7, 1.65, 1.7)
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = clearance
-	query.collision_mask = 1 | PONDS.WALK_BARRIER
+	query.collision_mask = 1 | PONDS.WALK_BARRIER | MAP_LAYOUT.PARTS.WINDOW_BARRIER | DESTRUCT.GLASS_LAYER
 	var excluded: Array[RID] = [player.get_rid()]
 	for bot in bots:
 		excluded.append(bot.get_rid())
@@ -539,6 +587,16 @@ func random_spawn_positions(enemy_count: int, ally_count: int) -> Array[Vector3]
 	return positions
 
 func start_match() -> void:
+	slide_left = 0.0
+	lean_offset = 0.0
+	camera.position.x = 0.0
+	camera.rotation.z = 0.0
+	was_crouch_held = false
+	if is_instance_valid(bot_ai):
+		bot_ai.request_nav_refresh()
+	for object in get_tree().get_nodes_in_group("destructible_props"):
+		if is_ancestor_of(object):
+			object.reset_damage()
 	var enemy_count := 6 if six_vs_six else (3 if team_match else 5)
 	var ally_count := enemy_count - 1 if team_match else 0
 	var locations := random_spawn_positions(enemy_count, ally_count) if online_client == null else (coop_spawn_points() if online_coop else duel_spawn_points())
@@ -607,6 +665,7 @@ func start_match() -> void:
 		if player.has_meta(effect):
 			player.remove_meta(effect)
 	supplies.reset()
+	crowd.reset()
 	objectives.reset()
 	health = base_hit_limit()
 	time_left = FLAG_MODE_SECONDS if rule_mode >= 2 else TIMED_SECONDS
@@ -829,8 +888,29 @@ func _physics_process(delta: float) -> void:
 	var jump_pressed := jump_held and not was_jump_held
 	if touch != null:
 		jump_pressed = touch.consume("JUMP") or jump_pressed
+	var crouch_held := touch.held("CROUCH") if touch != null else key_held("crouch")
+	var sprint_held_before := touch.held("SPRINT") if touch != null else key_held("sprint")
+	if crouch_held and not was_crouch_held and sprint_held_before and not crouched and player.is_on_floor() and not player.climbing and direction.z < -0.1 and stamina >= 15.0:
+		slide_left = 0.55
+		slide_direction = (player.basis * direction.normalized()).normalized()
+		stamina -= 15.0
+	was_crouch_held = crouch_held
 	update_crouch(delta)
-	var movement := player.basis * direction.limit_length() * (CROUCH_SPEED if crouched else SPEED)
+	if slide_left > 0.0:
+		set_crouched(true)
+	var sprint_held := touch.held("SPRINT") if touch != null else key_held("sprint")
+	var sprinting: bool = sprint_held and direction.z < -0.1 and not crouched and not player.climbing and player.is_on_floor() and not sprint_locked and not fire_held() and reload <= 0.0
+	stamina = move_toward(stamina, 0.0 if sprinting else 100.0, delta * (20.0 if sprinting else 14.0))
+	if stamina <= 0.0:
+		sprint_locked = true
+	elif stamina >= 30.0:
+		sprint_locked = false
+	var movement := player.basis * direction.limit_length() * (CROUCH_SPEED if crouched else (SPRINT_SPEED if sprinting else SPEED))
+	if slide_left > 0.0:
+		slide_left = maxf(0.0, slide_left - delta)
+		movement = slide_direction * lerpf(3.0, 7.0, slide_left / 0.55)
+		if not player.is_on_floor():
+			slide_left = 0.0
 	if update_climbing(-direction.z, jump_pressed):
 		movement = Vector3.ZERO
 		coyote_left = 0.0
@@ -846,11 +926,26 @@ func _physics_process(delta: float) -> void:
 			coyote_left = COYOTE_SECONDS if player.is_on_floor() else maxf(0.0, coyote_left - delta)
 			jump_buffer_left = JUMP_BUFFER_SECONDS if jump_pressed else maxf(0.0, jump_buffer_left - delta)
 			if coyote_left > 0.0 and jump_buffer_left > 0.0:
+				var forward := Vector3(movement.x, 0.0, movement.z).normalized()
+				if not forward.is_zero_approx() and TRAVERSAL.can_jump(player, forward):
+					player.velocity.x = forward.x * TRAVERSAL.JUMP_TRAVEL_SPEED
+					player.velocity.z = forward.z * TRAVERSAL.JUMP_TRAVEL_SPEED
 				player.velocity.y = TRAVERSAL.JUMP_SPEED
 				coyote_left = 0.0
 				jump_buffer_left = 0.0
 		TRAVERSAL.step_up(player, delta)
 	player.move_and_slide()
+	var lean_target := 0.0
+	if touch == null and not player.climbing and slide_left <= 0.0:
+		lean_target = (float(key_held("lean_right")) - float(key_held("lean_left"))) * 0.22
+	var next_lean := move_toward(lean_offset, lean_target, delta * 1.5)
+	var centre := player.global_position + Vector3.UP * camera.position.y
+	var probe := centre + player.global_basis.x * next_lean
+	if not trace(centre, probe, player.get_rid()).is_empty():
+		next_lean = 0.0
+	lean_offset = next_lean
+	camera.position.x = lean_offset
+	camera.rotation.z = -lean_offset * 0.45
 	var aiming := (touch.aiming() if touch != null else (Input.is_mouse_button_pressed(pointer_settings.aim) or key_held("aim"))) and reload <= 0.0
 	var reload_progress := 1.0 - reload / float(RELOAD_TIMES[marker_id]) if reload > 0.0 else 0.0
 	marker_view.animate(delta, aiming, reload_progress, movement.length() > 0.1 and player.is_on_floor())
@@ -928,8 +1023,11 @@ func has_standing_room() -> bool:
 	query.collision_mask = player.collision_mask
 	return get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
 
-func trace(from: Vector3, to: Vector3, excluded: RID) -> Dictionary:
-	var ray := PhysicsRayQueryParameters3D.create(from, to, 0xffffffff ^ (MAP_LAYOUT.PARTS.WINDOW_BARRIER | PONDS.WALK_BARRIER))
+func trace(from: Vector3, to: Vector3, excluded: RID, projectile := false) -> Dictionary:
+	var mask := 0xffffffff ^ (MAP_LAYOUT.PARTS.WINDOW_BARRIER | PONDS.WALK_BARRIER)
+	if not projectile:
+		mask &= ~DESTRUCT.GLASS_LAYER
+	var ray := PhysicsRayQueryParameters3D.create(from, to, mask)
 	ray.exclude = [excluded]
 	return get_world_3d().direct_space_state.intersect_ray(ray)
 
@@ -988,6 +1086,8 @@ func clear_trigger() -> void:
 
 func update_trigger(delta: float, held: bool, aiming: bool) -> void:
 	var mode: int = MARKERS.MODES[marker_id]
+	if touch != null and held and not hold_armed and shots_queued == 0 and reload <= 0.0 and cooldown <= 0.0 and ammo > 0:
+		fire_requested = true
 	if fire_requested:
 		fire_requested = false
 		if shots_queued == 0 and not hold_armed and reload <= 0.0:
@@ -1116,11 +1216,14 @@ func update_online_duel(delta: float) -> void:
 	if countdown_left > 0.0 or coop_round_result != 0:
 		return
 	for shot in packet.get("s", []):
+		if not shot is Array or shot.size() != 7:
+			continue
 		var from := Vector3(shot[0], shot[1], shot[2])
 		var to := Vector3(shot[3], shot[4], shot[5])
 		var marker := int(shot[6])
-		if marker >= 0 and marker < PROJECTILE_SPEEDS.size() and from.distance_to(opponent_target) < 4.0 and to.distance_to(from) <= 75.0:
+		if from.is_finite() and to.is_finite() and marker >= 0 and marker < PROJECTILE_SPEEDS.size() and from.distance_to(opponent_target) < 4.0 and to.distance_to(from) <= 75.0:
 			launch_paintball(from, to, opponent.get_rid(), 0 if online_coop else 1, marker)
+			opponent.get_meta("paint_sprite").play_action("Fire", 1, minf(0.22, SHOT_INTERVALS[marker]))
 
 func coop_snapshot() -> Array:
 	var slots := []
@@ -1200,15 +1303,24 @@ func eliminate_coop_player() -> void:
 
 func play_remote_bot_shots(shots: Array) -> void:
 	for shot in shots:
+		if not shot is Array or shot.size() != 8:
+			continue
 		var index := int(shot[0])
 		var marker := int(shot[7])
 		if index < 0 or index >= coop_slots.size() or marker < 0 or marker >= PROJECTILE_SPEEDS.size():
 			continue
 		var bot := coop_slots[index]
 		if is_instance_valid(bot):
-			launch_paintball(Vector3(shot[1], shot[2], shot[3]), Vector3(shot[4], shot[5], shot[6]), bot.get_rid(), 1, marker)
+			var from := Vector3(shot[1], shot[2], shot[3])
+			var to := Vector3(shot[4], shot[5], shot[6])
+			if from.is_finite() and to.is_finite() and from.distance_to(bot.position) < 4.0 and to.distance_to(from) <= 75.0:
+				launch_paintball(from, to, bot.get_rid(), 1, marker)
+				bot.get_meta("paint_sprite").play_action("Fire", 1, minf(0.22, SHOT_INTERVALS[marker]))
 
 func launch_paintball(from: Vector3, to: Vector3, excluded: RID, team: int, marker: int, paint := Color.TRANSPARENT) -> void:
+	# One sound per trigger, including remote shots and bots firing at one another.
+	if is_instance_valid(spatial_audio) and is_instance_valid(player) and excluded != player.get_rid() and marker >= 0 and marker < MARKER_VIEW.MODEL_IDS.size():
+		spatial_audio.shot(from, marker, camera.global_position, SHOT_SOUNDS[MARKER_VIEW.MODEL_IDS[marker]])
 	if online_coop and online_host and team == 1:
 		var shooter := -1
 		for index in coop_slots.size():
@@ -1225,6 +1337,8 @@ func launch_paintball(from: Vector3, to: Vector3, excluded: RID, team: int, mark
 	ball.color = paint if paint.a > 0.0 else (PLAYER_PAINT if team == 0 else BOT_PAINT)
 	ball.velocity = from.direction_to(to) * float(PROJECTILE_SPEEDS[marker])
 	bot_ai.heard(team, from, MARKERS.HEARING[marker])
+	if crowd != null:
+		crowd.heard(from,MARKERS.HEARING[marker])
 	if marker == MARKERS.PUMP:
 		var volley := LauncherBurst.new()
 		var direction := ball.velocity.normalized()
@@ -1289,7 +1403,22 @@ func advance_paintballs(delta: float) -> void:
 		var direction := ball.velocity.normalized()
 		var travel := minf(ball.velocity.length() * delta, ball.distance_left)
 		var lookahead := minf(travel + LAUNCHER_SPLIT_DISTANCE, ball.distance_left) if ball.can_split else travel
-		var hit := trace(origin, origin + direction * lookahead, ball.excluded)
+		var hit := trace(origin, origin + direction * lookahead, ball.excluded, true)
+		if not hit.is_empty() and not ball.can_split and hit["collider"] is DESTRUCT:
+			var prop = hit["collider"]
+			var contact: Vector3 = hit["position"]
+			var broke: bool = prop.strike()
+			if is_instance_valid(spatial_audio):
+				spatial_audio.material_impact(contact, camera.global_position, prop.material_kind, broke)
+			if broke:
+				if prop.original_layer == 1 and is_instance_valid(bot_ai):
+					bot_ai.request_nav_refresh()
+				spawn_break_fragments(contact, prop.material_kind)
+			if not broke:
+				add_splat(contact, hit["normal"], ball.color, 0.15)
+			ball.mesh.queue_free()
+			paintballs.remove_at(index)
+			continue
 		if ball.can_split and not hit.is_empty():
 			var contact: Vector3 = hit["position"]
 			var split_after := maxf(0.0, origin.distance_to(contact) - LAUNCHER_SPLIT_DISTANCE)
@@ -1316,7 +1445,11 @@ func apply_paint_hit(ball: Paintball, hit: Dictionary) -> void:
 	var normal: Vector3 = hit["normal"]
 	if target == player:
 		if (not online_coop or online_host) and ball.team != 0 and (ball.burst == null or ball.burst.register(player)):
+			damage_source = ball.source
+			damage_left = 1.4
 			hurt_player()
+	elif target.has_meta("civilian") and crowd != null:
+		crowd.tag(target as CharacterBody3D, position_hit, normal, ball.color, ball.source)
 	elif target is CharacterBody3D:
 		if target == opponent:
 			if not online_coop or ball.team == 1:
@@ -1333,6 +1466,8 @@ func apply_paint_hit(ball: Paintball, hit: Dictionary) -> void:
 				damage_bot(target, ball.source, ball.team)
 	else:
 		add_splat(position_hit, normal, ball.color, 0.15)
+		if is_instance_valid(spatial_audio):
+			spatial_audio.material_impact(position_hit, camera.global_position, String(target.get_meta("impact_material", "concrete")), false)
 	if online_client == null and not timed_match and outcome.is_empty() and remaining_opponents() == 0:
 		if mobile_mode:
 			show_match_result("Arena cleared!")
@@ -1404,6 +1539,15 @@ func hurt_player(from_fall := false) -> void:
 
 
 func build_respawn_pool(candidates: Array[Vector3]) -> Array[Vector3]:
+	# Closest-point projection can map multiple samples to the same nav location.
+	var unique: Array[Vector3] = []
+	var seen := {}
+	for point in candidates:
+		var key := Vector3i(roundi(point.x * 100), roundi(point.y * 100), roundi(point.z * 100))
+		if not seen.has(key):
+			seen[key] = true
+			unique.append(point)
+	candidates = unique
 	if candidates.size() <= RESPAWN_POINT_COUNT:
 		return candidates.duplicate()
 
@@ -1434,7 +1578,7 @@ func distant_respawn_point(include_player: bool) -> Vector3:
 	clearance.size = Vector3(1.7, 1.65, 1.7)
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = clearance
-	query.collision_mask = 1 | PONDS.WALK_BARRIER
+	query.collision_mask = 1 | PONDS.WALK_BARRIER | MAP_LAYOUT.PARTS.WINDOW_BARRIER | DESTRUCT.GLASS_LAYER
 	var space := get_world_3d().direct_space_state
 	for point in respawn_candidates:
 		query.transform = Transform3D(Basis.IDENTITY, point + Vector3.UP * 0.90)
@@ -1583,6 +1727,11 @@ func paint_material(color: Color) -> StandardMaterial3D:
 func add_splat(point: Vector3, normal: Vector3, color: Color, radius: float) -> void:
 	if normal.is_zero_approx():
 		return
+	var limit := 64 if mobile_mode else 128
+	while arena_splats.get_child_count() >= limit:
+		var oldest := arena_splats.get_child(0)
+		arena_splats.remove_child(oldest)
+		oldest.queue_free()
 	var mark := PAINT_SPLAT.make(color, radius)
 	arena_splats.add_child(mark)
 	PAINT_SPLAT.place(mark, point, normal)
@@ -1743,6 +1892,7 @@ func update_hud() -> void:
 	if online_coop and coop_round_result != 0 and outcome.is_empty():
 		message = ("Round won" if coop_round_result == 1 else "Round lost") + " · Next round shortly"
 	var status := "%s  ·  " % MARKERS.NAMES[marker_id] + ("Reloading" if reload > 0 else "%d / %d paintballs" % [ammo, magazine_size()])
+	status += "   |   Stamina %d%%" % roundi(stamina)
 	if player.get_meta("rapid_fire", false):
 		status += "   |   Rapid fire ×2"
 	var cloak := ceili(float(player.get_meta("cloak_seconds", 0.0)))
@@ -1880,6 +2030,26 @@ func flash_edges(strength: float) -> void:
 	edge_glow = maxf(edge_glow, strength)
 
 func _process(delta: float) -> void:
+	if is_instance_valid(minimap):
+		minimap.queue_redraw()
+	if is_instance_valid(compass_label) and is_instance_valid(player):
+		var heading := fposmod(rad_to_deg(-player.rotation.y), 360.0)
+		var direction: String = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][int(round(heading / 45.0)) % 8]
+		compass_label.text = "%s  •  %03d°" % [direction, roundi(heading) % 360]
+		damage_left = maxf(0.0, damage_left - delta)
+		damage_label.visible = damage_left > 0.0
+		if damage_left > 0.0:
+			var offset := player.global_basis.inverse() * (damage_source - player.global_position)
+			var side := "FRONT" if offset.z < 0.0 else "REAR"
+			if absf(offset.x) > absf(offset.z):
+				side = "RIGHT" if offset.x > 0.0 else "LEFT"
+			damage_label.text = "INCOMING • " + side
+			damage_label.modulate.a = minf(1.0, damage_left * 2.0)
+	if is_instance_valid(spatial_audio) and is_instance_valid(camera):
+		var actors: Array = bots.duplicate()
+		if is_instance_valid(opponent) and has_opponent_pose and not actors.has(opponent):
+			actors.append(opponent)
+		spatial_audio.update_steps(actors, camera.global_position, delta, countdown_left <= 0.0 and outcome.is_empty() and coop_round_result == 0 and (online_client != null or mobile_mode or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED))
 	if edge_glow > 0.0:
 		edge_glow = move_toward(edge_glow, 0.0, delta * 1.1)
 	for strip in edge_glow_nodes:
@@ -1943,6 +2113,8 @@ func equip_weapon(weapon: int) -> void:
 func reset_loadout() -> void:
 	primary_id = -1
 	ammo_store.clear()
+	stamina = 100.0
+	sprint_locked = false
 	var changed := marker_id != MARKERS.PISTOL
 	marker_id = MARKERS.PISTOL
 	if marker_view != null and changed:
@@ -1990,3 +2162,19 @@ func create_shot_audio() -> void:
 	shot_audio.volume_db = -13.0
 	shot_audio.max_polyphony = 3
 	add_child(shot_audio)
+func spawn_break_fragments(point: Vector3, kind: String) -> void:
+	var color := Color("#b0e5ee") if kind == "glass" else (Color("#ad906a") if kind in ["wood", "cardboard"] else Color("#bd9873"))
+	for i in (5 if mobile_mode else 9):
+		var shard := MeshInstance3D.new()
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(0.045, 0.08, 0.025) if kind == "glass" else Vector3(0.07, 0.05, 0.045)
+		shard.mesh = mesh
+		shard.material_override = paint_material(color)
+		shard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(shard)
+		shard.global_position = point
+		var end := point + Vector3(randf_range(-0.8, 0.8), -0.8, randf_range(-0.8, 0.8))
+		var tween := shard.create_tween()
+		tween.tween_property(shard, "position", to_local(end), 0.45)
+		tween.tween_callback(shard.queue_free)
+

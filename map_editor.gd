@@ -24,17 +24,17 @@ const TOP_LEVEL := PARTS.STORY_HEIGHT * PARTS.STORY_COUNT
 const OUTLINE_LABELS := {"draw_floor": "Draw custom floor", "draw_roof": "Draw custom roof", "draw_pond": "Draw pond", "draw_fill": "Draw textured fill"}
 const URBAN_BORDER := preload("res://urban_border.gd")
 var categories := {
-	"Terrain & trees": ["draw_pond", "draw_fill", "shore_grass", "shore_reeds", "shore_flowers", "grass_tile", "dirt_tile", "rubble_tile", "tree_sapling", "tree_birch", "tree_maple", "tree_pine", "tree_oak"],
-	"Building pieces": ["build_wall", "build_wall_brick", "build_wall_plaster", "build_wall_wood", "build_wall_tile", "build_doorway", "build_window", "build_collapsed", "draw_floor", "draw_roof", "build_floor", "build_roof", "build_straight_stairs", "build_l_stairs", "build_ramp"],
-	"Cover & barriers": ["crate", "brick_wall_low", "concrete_wall_tall", "jersey_barrier", "crowd_barricade", "bollard", "wood_fence", "chain_link_fence", "sawhorse", "barrel", "traffic_cone", "rubble_heap", "jersey_dirty", "jersey_broken_center", "jersey_broken_edge", "construction_cone", "cone_square", "security_bollard", "concrete_bollard", "type2_barrier", "type3_barrier", "type3_broken"],
-	"Vehicles": ["sedan", "pickup", "box_truck", "car_wreck", "flatbed", "box_truck_climb", "fire_truck", "tow_truck", "dump_truck", "police_car", "suv", "armored_truck"],
-	"Alley & industrial": ["dumpster", "pallet_stack", "box_pile", "transformer_box", "generator", "ac_chiller", "material_bin", "cable_spools", "water_tank", "scaffold_tower"],
-	"Street furniture": ["hydrant", "trash_can", "bench", "planter", "hedge", "bus_stop", "vending_climb", "billboard", "gazebo", "fire_escape"],
-	"Climbable": ["container_20ft", "container_40ft", "dumpster_climb", "pallet_stairs", "jersey_stack", "retaining_wall", "transformer_climb", "planter_tier"],
-	"Hideouts (enterable)": ["porta_potty", "cargo_trailer", "container_interior", "dumpster_hideout", "bus_shelter_enclosed", "payphone_booth", "utility_cabinet", "construction_tent", "van_camper", "culvert"],
-	"Objectives": ["flag_red", "flag_blue", "flag_green"],
+	"Walls & partitions": ["build_wall", "build_wall_brick", "build_wall_plaster", "build_wall_wood", "build_wall_tile", "build_collapsed", "glass_partition", "brick_wall_low", "concrete_wall_tall", "wood_fence", "break_fence", "chain_link_fence", "retaining_wall"],
+	"Doors, windows & storefronts": ["build_doorway", "build_window", "build_window_glass", "build_window_damaged", "build_window_reinforced", "glass_storefront", "glass_booth"],
+	"Floors, roofs & stairs": ["draw_floor", "draw_roof", "build_floor", "build_roof", "build_straight_stairs", "build_l_stairs", "build_ramp", "pallet_stairs", "fire_escape"],
+	"Furniture & interiors": STREET_PROPS.EDITOR_PARTS.FURNITURE.keys() + ["glass_cabinet", "vending_climb"],
+	"Terrain & landscaping": ["draw_pond", "draw_fill", "shore_grass", "shore_reeds", "shore_flowers", "grass_tile", "dirt_tile", "rubble_tile", "tree_sapling", "tree_birch", "tree_maple", "tree_pine", "tree_oak", "hedge", "planter", "break_pot", "planter_tier"],
+	"Vehicles & transportation": ["sedan", "break_car", "pickup", "suv", "break_van", "van_camper", "box_truck", "car_wreck", "flatbed", "box_truck_climb", "fire_truck", "tow_truck", "dump_truck", "police_car", "armored_truck", "cargo_trailer"],
+	"Street furniture & shelters": ["hydrant", "trash_can", "bench", "bus_stop", "glass_bus_stop", "bus_shelter_enclosed", "billboard", "glass_advertising", "gazebo", "payphone_booth", "porta_potty"],
+	"Barriers & debris": ["crate", "break_crate", "break_plywood", "jersey_barrier", "jersey_stack", "crowd_barricade", "bollard", "sawhorse", "barrel", "traffic_cone", "rubble_heap", "jersey_dirty", "jersey_broken_center", "jersey_broken_edge", "construction_cone", "cone_square", "security_bollard", "concrete_bollard", "type2_barrier", "type3_barrier", "type3_broken", "break_plastic"],
+	"Containers & industrial": ["dumpster", "dumpster_climb", "dumpster_hideout", "pallet_stack", "break_pallet", "box_pile", "break_cardboard", "transformer_box", "transformer_climb", "generator", "ac_chiller", "material_bin", "cable_spools", "water_tank", "scaffold_tower", "container_20ft", "container_40ft", "container_interior", "utility_cabinet", "construction_tent", "culvert"],
 	"Lighting & effects": ["ground_flare", "burning_barrel"] + STREET_PROPS.LIGHTS.LABELS.keys(),
-	"House furniture": STREET_PROPS.EDITOR_PARTS.FURNITURE.keys(),
+	"Objectives": ["flag_red", "flag_blue", "flag_green"],
 }
 const PLAYER_SPAWN := Vector2(0, 35)
 const BOT_SPAWNS := [Vector2(-30, -30), Vector2(30, -30), Vector2(0, -37), Vector2(-32, 8), Vector2(32, -8)]
@@ -71,6 +71,7 @@ var size_picker: OptionButton
 var built: Array = []
 var layout_root: Node3D
 var selection: Array[int] = []
+var selection_bounds_cache: Dictionary = {}
 var tool := "select"
 var place_id := ""
 var wall_style := "brick_low"
@@ -98,6 +99,7 @@ var fly_yaw := 0.0
 var fly_pitch := -0.5
 var looking := false
 var panning := false
+var left_panning := false
 var cursor := Vector2.ZERO
 var cursor_valid := false
 var ghost_root: Node3D
@@ -110,7 +112,34 @@ var status: Label
 var info: Label
 var open_menu: MenuButton
 var palette_list: ItemList
+var asset_search: LineEdit
+var search_all_categories: CheckBox
+var favorite_ids: Array = []
+var recent_ids: Array = []
+var editor_prefs := ConfigFile.new()
+var left_panel: PanelContainer
+var right_panel: PanelContainer
+var story_lock := false
+var brush_mode := false
+var autosave_left := 12.0
+var destruction_label: Label
+var glass_picker: OptionButton
+const RECOVERY_FILE := "user://fdfd-editor-recovery.json"
+const PREF_FILE := "user://fdfd-editor-prefs.cfg"
+const REPLACEMENTS := {"build_window":"build_window_glass","bus_stop":"glass_bus_stop","bus_shelter_enclosed":"glass_bus_stop","crate":"break_crate","pallet_stack":"break_pallet","box_pile":"break_cardboard","wood_fence":"break_fence","sedan":"break_car","pickup":"break_car","suv":"break_car","van_camper":"break_van"}
 var category_pick: OptionButton
+var asset_filter: OptionButton
+var catalog_count: Label
+var asset_thumbnail_cache: Dictionary = {}
+var asset_thumbnail_queue: Array[String] = []
+var asset_thumbnail_generation := 0
+var asset_thumbnail_busy := false
+var asset_thumbnail_viewport: SubViewport
+var asset_thumbnail_root: Node3D
+var asset_thumbnail_camera: Camera3D
+var asset_thumbnail_preview: TextureRect
+var asset_thumbnail_toggle: CheckBox
+var selected_asset_label: Label
 var tool_buttons := {}
 var wall_pick: OptionButton
 var road_pick: OptionButton
@@ -128,6 +157,7 @@ var image_buttons: HFlowContainer
 var image_dialog: FileDialog
 var image_targets: Array[Dictionary] = []
 var web_image_callback: JavaScriptObject
+var web_map_callback: JavaScriptObject
 var prop_title: Label
 var spin := {}
 var style_pick: OptionButton
@@ -149,6 +179,9 @@ var mini_zoom := 80.0
 var cam_marker: Node3D
 
 func _ready() -> void:
+	editor_prefs.load(PREF_FILE)
+	favorite_ids = editor_prefs.get_value("assets","favorites",[])
+	recent_ids = editor_prefs.get_value("assets","recent",[])
 	build_world()
 	build_ui()
 	set_tool("select")
@@ -172,7 +205,7 @@ func build_world() -> void:
 	floor_mesh.mesh = editor_floor
 	floor_mesh.position.y = -0.25
 	var floor_material := StandardMaterial3D.new()
-	floor_material.albedo_color = Color("#485842")
+	floor_material.albedo_color = Color("#3e554a")
 	floor_mesh.material_override = floor_material
 	add_child(floor_mesh)
 	var grid := MeshInstance3D.new()
@@ -241,7 +274,7 @@ func rebuild_perimeter() -> void:
 	var extent := floori(map_half / 2.0)
 	for step in range(-extent, extent + 1):
 		var value := step * 2.0
-		editor_grid.surface_set_color(Color(1, 1, 1, 0.28 if step % 5 == 0 else 0.1))
+		editor_grid.surface_set_color(Color(0.70, 0.85, 0.88, 0.34 if step % 5 == 0 else 0.13))
 		if terrain_enabled:
 			for axis in range(-int(map_half),int(map_half)):
 				for v in [axis,axis+1]:
@@ -262,8 +295,8 @@ func rebuild_perimeter() -> void:
 		var was_suppressed := suppress_ui
 		suppress_ui = true
 		for axis in ["x", "z"]:
-			spin[axis][1].min_value = -map_half
-			spin[axis][1].max_value = map_half
+			spin[axis][1].min_value = -map_half / 0.3048
+			spin[axis][1].max_value = map_half / 0.3048
 		suppress_ui = was_suppressed
 	if border_preview != null:
 		remove_child(border_preview)
@@ -320,9 +353,11 @@ func apply_conditions() -> void:
 		for fixture in get_tree().get_nodes_in_group("map_fixtures"):
 			if layout_root.is_ancestor_of(fixture):
 				fixture.set_daylight(time_of_day)
+	overhead_environment.background_mode = Environment.BG_COLOR
+	overhead_environment.background_color = Color("#17232f")
 	overhead_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	overhead_environment.ambient_light_color = world_environment.ambient_light_color.lerp(Color.WHITE, 0.55)
-	overhead_environment.ambient_light_energy = maxf(0.68, world_environment.ambient_light_energy)
+	overhead_environment.ambient_light_energy = maxf(0.48, world_environment.ambient_light_energy * 0.72)
 	if daylight_picker != null:
 		daylight_picker.select(time_of_day)
 		weather_picker.select(weather)
@@ -349,21 +384,27 @@ func build_ui() -> void:
 	add_child(layer)
 	var root := Control.new()
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.theme = editor_theme()
 	layer.add_child(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	# top bar
 	var top := PanelContainer.new()
 	root.add_child(top)
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	top.add_theme_stylebox_override("panel", editor_style(Color("#172b40"),Color("#365772"),0,8))
+	var top_rows := VBoxContainer.new()
+	top_rows.add_theme_constant_override("separation",5)
+	top.add_child(top_rows)
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 6)
-	top.add_child(bar)
+	top_rows.add_child(bar)
 	name_edit = LineEdit.new()
-	name_edit.placeholder_text = "Map name"
+	name_edit.placeholder_text = "Untitled map"
 	name_edit.max_length = 40
 	name_edit.custom_minimum_size.x = 170
 	bar.add_child(name_edit)
-	add_button(bar, "Save", save_map, "Save (Ctrl+S). Saving over an existing name replaces that map.")
+	var save_button := add_button(bar, "Save map", save_map, "Save (Ctrl+S). Saving over an existing name replaces that map.")
+	accent_button(save_button, Color("#226ca3"))
 	if OS.has_feature("web"):
 		add_button(bar, "Publish Map", publish_map, "Publish the saved layout for all players to play.")
 	open_menu = MenuButton.new()
@@ -376,7 +417,9 @@ func build_ui() -> void:
 	bar.add_child(VSeparator.new())
 	add_button(bar, "Undo", undo)
 	add_button(bar, "Redo", redo)
-	bar.add_child(VSeparator.new())
+	bar = HBoxContainer.new()
+	bar.add_theme_constant_override("separation",6)
+	top_rows.add_child(bar)
 	snap_check = CheckBox.new()
 	snap_check.text = "Snap"
 	snap_check.button_pressed = true
@@ -384,7 +427,7 @@ func build_ui() -> void:
 	bar.add_child(snap_check)
 	snap_pick = OptionButton.new()
 	for size_value in [0.25, 0.5, 1.0, 2.0, 3.0]:
-		snap_pick.add_item("%s m" % size_value)
+		snap_pick.add_item(feet_text(size_value))
 		snap_pick.set_item_metadata(snap_pick.item_count - 1, size_value)
 	snap_pick.select(2)
 	snap_pick.item_selected.connect(func(index: int): snap_size = snap_pick.get_item_metadata(index))
@@ -401,32 +444,61 @@ func build_ui() -> void:
 	mini_check.tooltip_text = "Show the small picture-in-picture window (3D preview or top-down map)"
 	bar.add_child(mini_check)
 	view_button = add_button(bar, "Top-down", toggle_view, "Switch between top-down and free-fly 3D (Tab)")
-	add_button(bar, "Test play", test_current_map)
+	var test_button := add_button(bar, "Test play", test_current_map)
+	accent_button(test_button, Color("#197c80"))
+	var more := MenuButton.new()
+	more.text = "Tools"
+	bar.add_child(more)
+	for label in ["Validate map", "Recover autosave", "Toggle library", "Toggle inspector", "Wider panels", "Narrower panels", "Lock to active story", "Export map JSON", "Import map JSON"]:
+		more.get_popup().add_item(label)
+	more.get_popup().id_pressed.connect(editor_command)
 	add_button(bar, "Exit", func(): if dirty: ask("Leave the editor? Unsaved changes will be lost.", func(): closed.emit()) else: closed.emit())
 	# left panel
 	var left := PanelContainer.new()
+	left_panel = left
 	root.add_child(left)
 	left.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
-	left.offset_top = 44
-	left.offset_right = 230
-	left.offset_bottom = -30
+	left.offset_top = 90
+	left.offset_left = 8
+	left.offset_right = 285
+	left.offset_bottom = 0
+	var library_scroll := ScrollContainer.new()
+	library_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	library_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+	left.add_child(library_scroll)
 	var left_box := VBoxContainer.new()
-	left.add_child(left_box)
+	left_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	library_scroll.add_child(left_box)
+	var library_heading := Label.new()
+	library_heading.text = "ASSET LIBRARY"
+	style_heading(library_heading)
+	left_box.add_child(library_heading)
+	section_label(left_box,"MAP EDITING")
 	var tools := GridContainer.new()
 	tools.columns = 2
 	left_box.add_child(tools)
-	for entry in [["select", "1 Select"], ["wall", "2 Wall"], ["road", "3 Road"], ["intersection", "4 Intersection"], ["border", "5 Border"]]:
+	add_button(tools, "Select all", select_visible_entities)
+	add_button(tools, "Deselect all", deselect_all_entities)
+	add_button(tools, "Delete", delete_selection)
+	add_button(tools, "Duplicate", duplicate_selection)
+	add_button(tools, "Rotate 90°", func(): rotate_selection(90.0))
+	add_button(tools, "Measure", measure_selection)
+	section_label(left_box,"CONSTRUCTION")
+	var construction := GridContainer.new()
+	construction.columns = 2
+	left_box.add_child(construction)
+	for entry in [["select", "1 Select"], ["pan", "Hand / Pan"], ["wall", "2 Wall"], ["room", "Draw room"], ["draw_floor", "Draw floor"], ["draw_roof", "Draw roof"], ["road", "3 Road"], ["intersection", "4 Intersection"], ["draw_pond", "Draw pond"], ["border", "5 Border"]]:
 		var button := Button.new()
 		button.text = entry[1]
 		button.toggle_mode = true
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.pressed.connect(set_tool.bind(entry[0]))
-		tools.add_child(button)
+		(tools if entry[0] in ["select", "pan"] else construction).add_child(button)
 		tool_buttons[entry[0]] = button
 	size_picker = OptionButton.new()
 	for index in MAP_LAYOUT.SIZES.size():
 		var meters := int(MAP_LAYOUT.SIZES[index])
-		size_picker.add_item("%s · %d × %d m" % [MAP_LAYOUT.SIZE_NAMES[index], meters, meters])
+		size_picker.add_item("%s · %s square" % [MAP_LAYOUT.SIZE_NAMES[index], feet_text(meters)])
 	size_picker.select(size_index)
 	size_picker.item_selected.connect(change_map_size)
 	left_box.add_child(size_picker)
@@ -437,9 +509,9 @@ func build_ui() -> void:
 	conditions_row.add_child(daylight_picker)
 	conditions_row.add_child(weather_picker)
 	apply_conditions()
-	add_button(tools, "Clear border", clear_border)
+	add_button(construction, "Clear border", clear_border)
 	if dev_images:
-		add_button(tools, "Terrain", func(): set_tool("terrain_raise"))
+		add_button(construction, "Terrain", func(): set_tool("terrain_raise"))
 		terrain_controls = VBoxContainer.new()
 		left_box.add_child(terrain_controls)
 		var terrain_buttons := GridContainer.new()
@@ -493,11 +565,12 @@ func build_ui() -> void:
 	width_label.text = "Road width"
 	road_row.add_child(width_label)
 	width_spin = SpinBox.new()
-	width_spin.min_value = 3.0
-	width_spin.max_value = 16.0
-	width_spin.step = 1.0
-	width_spin.value = 6.0
-	width_spin.value_changed.connect(func(value: float): road_width = value)
+	width_spin.min_value = 3.0 / 0.3048
+	width_spin.max_value = 16.0 / 0.3048
+	width_spin.step = 0.5
+	width_spin.suffix = "ft"
+	width_spin.value = 6.0 / 0.3048
+	width_spin.value_changed.connect(func(value: float): road_width = value * 0.3048)
 	road_row.add_child(width_spin)
 	walk_check = CheckBox.new()
 	walk_check.text = "Sidewalks"
@@ -505,30 +578,96 @@ func build_ui() -> void:
 	walk_check.toggled.connect(func(on: bool): road_walk = on)
 	left_box.add_child(walk_check)
 	left_box.add_child(HSeparator.new())
+	section_label(left_box,"OBJECT CATALOG")
+	asset_search = LineEdit.new()
+	asset_search.placeholder_text = "Search all objects…"
+	asset_search.text_changed.connect(func(_value: String): fill_palette(category_pick.selected))
+	left_box.add_child(asset_search)
+	search_all_categories = CheckBox.new()
+	search_all_categories.text = "Search all categories"
+	search_all_categories.button_pressed = true
+	search_all_categories.toggled.connect(func(_on: bool): fill_palette(category_pick.selected))
+	left_box.add_child(search_all_categories)
 	category_pick = OptionButton.new()
+	category_pick.add_item("Favorites")
+	category_pick.add_item("Recently used")
+	category_pick.add_item("All assets")
 	for category in categories:
 		category_pick.add_item(category)
-	category_pick.item_selected.connect(fill_palette)
+	category_pick.item_selected.connect(func(index: int):
+		editor_prefs.set_value("assets", "category", category_pick.get_item_text(index))
+		editor_prefs.save(PREF_FILE)
+		fill_palette(index))
 	left_box.add_child(category_pick)
+	asset_filter = OptionButton.new()
+	for label in ["All objects", "Standard only", "Breakable only"]:
+		asset_filter.add_item(label)
+	asset_filter.item_selected.connect(func(_index: int): fill_palette(category_pick.selected))
+	left_box.add_child(asset_filter)
+	catalog_count = Label.new()
+	left_box.add_child(catalog_count)
+	selected_asset_label = Label.new()
+	selected_asset_label.text = "Choose an asset for live placement preview"
+	selected_asset_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	left_box.add_child(selected_asset_label)
+	asset_thumbnail_toggle = CheckBox.new()
+	asset_thumbnail_toggle.text = "Object thumbnails"
+	asset_thumbnail_toggle.button_pressed = true
+	asset_thumbnail_toggle.toggled.connect(func(_on: bool): fill_palette(category_pick.selected))
+	left_box.add_child(asset_thumbnail_toggle)
+	asset_thumbnail_preview = TextureRect.new()
+	asset_thumbnail_preview.custom_minimum_size = Vector2(0, 112)
+	asset_thumbnail_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	asset_thumbnail_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	asset_thumbnail_preview.hide()
+	left_box.add_child(asset_thumbnail_preview)
+	build_asset_thumbnail_viewport()
 	palette_list = ItemList.new()
+	palette_list.fixed_icon_size = Vector2i(48,48)
 	palette_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	palette_list.custom_minimum_size.y = 320
 	palette_list.item_selected.connect(func(index: int):
 		place_id = palette_list.get_item_metadata(index)
+		remember_asset(place_id)
+		selected_asset_label.text = palette_list.get_item_text(index)
+		update_asset_thumbnail_preview()
 		set_tool(place_id if OUTLINE_LABELS.has(place_id) else "place"))
 	left_box.add_child(palette_list)
-	fill_palette(0)
+	var quick := HFlowContainer.new()
+	left_box.add_child(quick)
+	add_button(quick, "Favorite", toggle_favorite)
+	add_button(quick, "Brush ×5", func(): brush_mode = not brush_mode; set_status("Scatter brush " + ("ON" if brush_mode else "OFF")))
+	var last_category := String(editor_prefs.get_value("assets", "category", "Walls & partitions"))
+	var chosen := 2
+	for index in category_pick.item_count:
+		if category_pick.get_item_text(index) == last_category:
+			chosen = index
+	category_pick.select(chosen)
+	fill_palette(chosen)
 	# right panel
 	var right := PanelContainer.new()
+	right_panel = right
 	root.add_child(right)
 	right.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
-	right.offset_top = 44
-	right.offset_left = -230
-	right.offset_bottom = -30
+	right.offset_top = 90
+	right.offset_left = -285
+	right.offset_right = -8
+	right.offset_bottom = -38
+	var inspector_scroll := ScrollContainer.new()
+	inspector_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	right.add_child(inspector_scroll)
 	props_box = VBoxContainer.new()
-	right.add_child(props_box)
+	props_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inspector_scroll.add_child(props_box)
+	var inspector_heading := Label.new()
+	inspector_heading.text = "OBJECT PROPERTIES"
+	style_heading(inspector_heading)
+	props_box.add_child(inspector_heading)
 	prop_title = Label.new()
 	prop_title.text = "Nothing selected"
 	prop_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	prop_title.add_theme_color_override("font_color", Color("#89c8f4"))
+	prop_title.add_theme_font_size_override("font_size", 16)
 	props_box.add_child(prop_title)
 	if dev_images:
 		texture_picker = OptionButton.new()
@@ -557,7 +696,13 @@ func build_ui() -> void:
 		field.max_value = entry[3]
 		field.step = entry[4]
 		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		field.value_changed.connect(func(value: float): property_changed(entry[0], value))
+		var distance_field: bool = entry[0] in ["x","y","z","length"]
+		if distance_field:
+			field.min_value = float(entry[2]) / 0.3048
+			field.max_value = float(entry[3]) / 0.3048
+			field.step = 1.0 / 12.0
+			field.suffix = "ft"
+		field.value_changed.connect(func(value: float): property_changed(entry[0], value * 0.3048 if distance_field or (entry[0] == "s" and not selection.is_empty() and entities[selection[0]].get("k") == "road") else value))
 		row.add_child(field)
 		spin[entry[0]] = [row, field]
 	style_pick = OptionButton.new()
@@ -572,22 +717,54 @@ func build_ui() -> void:
 	closed_check.text = "Closed loop"
 	closed_check.toggled.connect(func(on: bool): property_changed("closed", on))
 	props_box.add_child(closed_check)
+	props_box.add_child(HSeparator.new())
+	section_label(props_box,"SELECTION & TRANSFORM")
 	var buttons := HFlowContainer.new()
+	buttons.add_theme_constant_override("h_separation",5)
+	buttons.add_theme_constant_override("v_separation",5)
 	props_box.add_child(buttons)
-	add_button(buttons, "Delete", delete_selection)
+	var delete_button := add_button(buttons, "Delete", delete_selection)
+	accent_button(delete_button,Color("#70414d"))
 	add_button(buttons, "Duplicate", duplicate_selection)
 	add_button(buttons, "Drop to ground", func(): property_changed("y", 0.0))
 	add_button(buttons, "Select visible", select_visible_entities)
+	add_button(buttons, "Deselect all", deselect_all_entities)
+	add_button(buttons, "Group", group_selection)
+	add_button(buttons, "Ungroup", ungroup_selection)
+	add_button(buttons, "Lock", lock_selection)
+	add_button(buttons, "Unlock all", unlock_all)
+	add_button(buttons, "Align X", align_selection.bind(true))
+	add_button(buttons, "Align Z", align_selection.bind(false))
+	add_button(buttons, "Measure", measure_selection)
+	props_box.add_child(HSeparator.new())
+	section_label(props_box,"DESTRUCTION & TEMPLATES")
+	var special := HFlowContainer.new()
+	props_box.add_child(special)
+	add_button(special, "Replace destructible", replace_selection)
+	add_button(special, "Save template", save_template)
+	add_button(special, "Place template", place_template)
+	destruction_label = Label.new()
+	destruction_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	props_box.add_child(destruction_label)
+	glass_picker = OptionButton.new()
+	for label in ["Open window","Standard glass","Damaged glass","Reinforced glass"]:
+		glass_picker.add_item(label)
+	glass_picker.item_selected.connect(change_glass)
+	props_box.add_child(glass_picker)
 	info = Label.new()
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	props_box.add_child(info)
-	right.offset_bottom = -(30 + 236)
+	right.offset_bottom = -250
 	build_mini(root)
 	# status line
 	var bottom := PanelContainer.new()
 	root.add_child(bottom)
 	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	bottom.offset_left = 285
+	bottom.add_theme_stylebox_override("panel", editor_style(Color("#172b40"),Color("#365772"),0,5))
 	status = Label.new()
+	status.add_theme_color_override("font_color",Color("#a9cce8"))
+	status.add_theme_font_size_override("font_size",13)
 	bottom.add_child(status)
 	confirm = ConfirmationDialog.new()
 	confirm.confirmed.connect(func():
@@ -600,16 +777,18 @@ func build_mini(root: Control) -> void:
 	mini_panel = PanelContainer.new()
 	root.add_child(mini_panel)
 	mini_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	mini_panel.offset_left = -230
-	mini_panel.offset_top = -234
-	mini_panel.offset_bottom = -30
+	mini_panel.offset_left = -285
+	mini_panel.offset_top = -242
+	mini_panel.offset_right = -8
+	mini_panel.offset_bottom = -38
 	var column := VBoxContainer.new()
 	mini_panel.add_child(column)
 	mini_label = Label.new()
+	style_heading(mini_label)
 	column.add_child(mini_label)
 	mini_container = SubViewportContainer.new()
 	mini_container.stretch = true
-	mini_container.custom_minimum_size = Vector2(218, 164)
+	mini_container.custom_minimum_size = Vector2(210, 140)
 	mini_container.gui_input.connect(mini_input)
 	column.add_child(mini_container)
 	mini_viewport = SubViewport.new()
@@ -652,7 +831,8 @@ func update_mini() -> void:
 	var preview_environment := world_environment if top_down else overhead_environment
 	if mini_camera.environment != preview_environment:
 		mini_camera.environment = preview_environment
-	mini_panel.visible = mini_check.button_pressed
+	mini_panel.visible = mini_check.button_pressed and right_panel.visible
+	mini_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if mini_panel.visible else SubViewport.UPDATE_DISABLED
 	if not mini_panel.visible:
 		cam_marker.visible = false
 		return
@@ -692,14 +872,144 @@ func set_status(text: String) -> void:
 	if status != null:
 		status.text = text
 
+func is_breakable(id: String) -> bool:
+	return id.begins_with("break_") or id.begins_with("glass_") or id.begins_with("build_window_") or (STREET_PROPS.LIGHTS.LABELS.has(id) and id != "ground_flare")
+
 func fill_palette(index: int) -> void:
 	palette_list.clear()
-	var category: String = category_pick.get_item_text(index)
-	for id in categories[category]:
+	var category := category_pick.get_item_text(index)
+	var ids: Array = favorite_ids.duplicate() if category == "Favorites" else (recent_ids.duplicate() if category == "Recently used" else categories.get(category, []).duplicate())
+	var query := asset_search.text.strip_edges().to_lower()
+	if (not query.is_empty() and search_all_categories.button_pressed) or category == "All assets":
+		ids = []
+		for group in categories.values():
+			for id in group:
+				if not ids.has(id):
+					ids.append(id)
+	var known_ids := STREET_PROPS.catalog() + STREET_PROPS.EDITOR_PARTS.LABELS.keys()
+	for id in ids:
 		if id == "draw_fill" and not dev_images:
 			continue
-		palette_list.add_item(OUTLINE_LABELS[id] if OUTLINE_LABELS.has(id) else STREET_PROPS.label_of(id)[0])
-		palette_list.set_item_metadata(palette_list.item_count - 1, id)
+		var breakable := is_breakable(String(id))
+		if (asset_filter.selected == 1 and breakable) or (asset_filter.selected == 2 and not breakable):
+			continue
+		if not OUTLINE_LABELS.has(id) and not known_ids.has(id):
+			continue
+		var title: String = OUTLINE_LABELS[id] if OUTLINE_LABELS.has(id) else STREET_PROPS.label_of(id)[0]
+		if not query.is_empty() and not (query in title.to_lower() or query in String(id) or (breakable and "breakable" in query)):
+			continue
+		if breakable:
+			title += "  [Reinforced]" if id == "build_window_reinforced" else "  [Breakable]"
+		palette_list.add_item(title)
+		var row := palette_list.item_count - 1
+		palette_list.set_item_metadata(row, id)
+		if asset_thumbnail_toggle.button_pressed and asset_thumbnail_cache.has(id):
+			palette_list.set_item_icon(row, asset_thumbnail_cache[id])
+		if breakable:
+			palette_list.set_item_custom_fg_color(row, Color("#ffd08b"))
+		if id == place_id:
+			palette_list.select(row)
+	catalog_count.text = "%d matching assets" % palette_list.item_count
+	queue_asset_thumbnails()
+
+func build_asset_thumbnail_viewport() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	asset_thumbnail_viewport = SubViewport.new()
+	asset_thumbnail_viewport.size = Vector2i(160,160)
+	asset_thumbnail_viewport.own_world_3d = true
+	asset_thumbnail_viewport.transparent_bg = false
+	asset_thumbnail_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(asset_thumbnail_viewport)
+	var environment := WorldEnvironment.new()
+	environment.environment = Environment.new()
+	environment.environment.background_mode = Environment.BG_COLOR
+	environment.environment.background_color = Color("#1b2b3f")
+	environment.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.environment.ambient_light_color = Color("#c2d5ef")
+	environment.environment.ambient_light_energy = 0.7
+	asset_thumbnail_viewport.add_child(environment)
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-35,-35,0)
+	light.light_energy = 1.3
+	asset_thumbnail_viewport.add_child(light)
+	asset_thumbnail_root = Node3D.new()
+	asset_thumbnail_viewport.add_child(asset_thumbnail_root)
+	asset_thumbnail_camera = Camera3D.new()
+	asset_thumbnail_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	asset_thumbnail_camera.current = true
+	asset_thumbnail_viewport.add_child(asset_thumbnail_camera)
+
+func update_asset_thumbnail_preview() -> void:
+	if asset_thumbnail_preview == null:
+		return
+	var show := asset_thumbnail_toggle.button_pressed and asset_thumbnail_cache.has(place_id)
+	asset_thumbnail_preview.visible = show
+	asset_thumbnail_preview.texture = asset_thumbnail_cache.get(place_id) if show else null
+
+func queue_asset_thumbnails() -> void:
+	asset_thumbnail_generation += 1
+	asset_thumbnail_queue.clear()
+	update_asset_thumbnail_preview()
+	if not is_instance_valid(asset_thumbnail_viewport) or not asset_thumbnail_toggle.button_pressed:
+		return
+	for i in palette_list.item_count:
+		var id := String(palette_list.get_item_metadata(i))
+		if not OUTLINE_LABELS.has(id) and not asset_thumbnail_cache.has(id):
+			asset_thumbnail_queue.append(id)
+	if not asset_thumbnail_busy:
+		call_deferred("render_asset_thumbnails")
+
+func render_asset_thumbnails() -> void:
+	if asset_thumbnail_busy or not is_instance_valid(asset_thumbnail_viewport):
+		return
+	asset_thumbnail_busy = true
+	while is_inside_tree() and not asset_thumbnail_queue.is_empty():
+		var id: String = asset_thumbnail_queue.pop_front()
+		var generation := asset_thumbnail_generation
+		for child in asset_thumbnail_root.get_children():
+			asset_thumbnail_root.remove_child(child)
+			child.queue_free()
+		var instance := STREET_PROPS.new().place(asset_thumbnail_root,id,Vector2.ZERO,0.0,0.0,1.0,true)
+		if not is_instance_valid(instance):
+			continue
+		var bounds := AABB()
+		var first := true
+		for node in instance.find_children("*","MeshInstance3D",true,false):
+			var mesh := node as MeshInstance3D
+			if mesh.mesh == null:
+				continue
+			var box: AABB = mesh.global_transform * mesh.get_aabb()
+			bounds = box if first else bounds.merge(box)
+			first = false
+		if first:
+			continue
+		instance.remove_from_group("keep_out")
+		var extent := maxf(0.25, bounds.size.length())
+		var centre := bounds.get_center()
+		asset_thumbnail_camera.position = centre + Vector3(1,0.75,1).normalized() * extent * 2.0
+		asset_thumbnail_camera.look_at(centre)
+		asset_thumbnail_camera.size = extent * 1.1
+		asset_thumbnail_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+		await RenderingServer.frame_post_draw
+		if not is_inside_tree() or not is_instance_valid(asset_thumbnail_viewport):
+			break
+		var image := asset_thumbnail_viewport.get_texture().get_image()
+		if image != null and not image.is_empty():
+			var texture := ImageTexture.create_from_image(image)
+			asset_thumbnail_cache[id] = texture
+			if generation == asset_thumbnail_generation and asset_thumbnail_toggle.button_pressed:
+				for row in palette_list.item_count:
+					if String(palette_list.get_item_metadata(row)) == id:
+						palette_list.set_item_icon(row,texture)
+				update_asset_thumbnail_preview()
+		# One render per frame, so filters and construction input remain responsive.
+		await get_tree().process_frame
+	if is_instance_valid(asset_thumbnail_root):
+		for child in asset_thumbnail_root.get_children():
+			asset_thumbnail_root.remove_child(child)
+			child.queue_free()
+	asset_thumbnail_busy = false
 
 # --- tools -----------------------------------------------------------------------------------
 
@@ -711,7 +1021,11 @@ func set_tool(name: String) -> void:
 	if terrain_controls != null:
 		terrain_controls.visible = name.begins_with("terrain_")
 	finish_draft(false)
+	end_drag()
 	border_corner = -1
+	if name != "select" and not selection.is_empty():
+		selection.clear()
+		selection_changed()
 	tool = name
 	for key in tool_buttons:
 		tool_buttons[key].button_pressed = key == name
@@ -727,8 +1041,10 @@ func set_tool(name: String) -> void:
 		rebuild_ghost()
 	match name:
 		"terrain_raise", "terrain_lower", "terrain_smooth", "terrain_flatten": set_status("Hold left mouse to sculpt. Maximum ±4.1 ft (half a story). Floors are protected.")
-		"select": set_status("Click to select, drag to move. Alt+click a wall/road segment adds a point; Ctrl+click a point removes it.")
+		"select": set_status("Drag empty terrain to pan; drag an object to move it. Hold Space to pan anywhere.")
+		"pan": set_status("Hand tool: hold left mouse and drag to pan without editing objects.")
 		"border": set_status("Click corners, then click the first corner or press Enter to close. Drag existing corners to reshape the border.")
+		"room": set_status("Click two opposite corners to draw a rectangular room with an open doorway. Right-click cancels.")
 		"wall": set_status("Click to add wall points (they snap to other walls so corners connect). Enter / right-click to finish. Click the first point to close a loop.")
 		"road": set_status("Click to lay road points. Enter / right-click to finish. Roads that touch get crosswalks automatically.")
 		"intersection": set_status("Click to drop a 4-way intersection (two crossing roads using the road settings).")
@@ -788,11 +1104,20 @@ func make_current() -> void:
 	camera.make_current()
 
 func _process(delta: float) -> void:
+	if left_panning and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		left_panning = false
+	if panning and not Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE):
+		panning = false
+	autosave_left -= delta
+	if autosave_left <= 0.0:
+		autosave_left = 12.0
+		if dirty and not terrain_stroke and drag.is_empty():
+			write_recovery()
 	var move := Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W)))
 	var typing := get_viewport().gui_get_focus_owner() is LineEdit or get_viewport().gui_get_focus_owner() is SpinBox
 	var fast := 2.5 if Input.is_key_pressed(KEY_SHIFT) else 1.0
-	if not typing and move != Vector2.ZERO and not Input.is_key_pressed(KEY_CTRL):
+	if not typing and not left_panning and not panning and move != Vector2.ZERO and not Input.is_key_pressed(KEY_CTRL):
 		if top_down:
 			focus += move * zoom * 0.7 * fast * delta
 			focus = focus.clamp(Vector2(-map_half, -map_half), Vector2(map_half, map_half))
@@ -801,7 +1126,7 @@ func _process(delta: float) -> void:
 			var heading := Vector3(basis.x.x, 0, basis.x.z).normalized() * move.x + Vector3(basis.z.x, 0, basis.z.z).normalized() * move.y
 			var lift := float(Input.is_physical_key_pressed(KEY_SPACE)) - float(Input.is_physical_key_pressed(KEY_C))
 			camera.position += (heading + Vector3.UP * lift) * 14.0 * fast * delta
-	elif not typing and not top_down:
+	elif not typing and not top_down and not left_panning and not panning:
 		var lift_only := float(Input.is_physical_key_pressed(KEY_SPACE)) - float(Input.is_physical_key_pressed(KEY_C))
 		camera.position.y += lift_only * 14.0 * fast * delta
 	apply_camera()
@@ -826,7 +1151,7 @@ func ground_point(screen: Vector2, level: float) -> Variant:
 func update_cursor() -> void:
 	var mouse := get_viewport().get_mouse_position()
 	var over_ui := get_viewport().gui_get_hovered_control() != null
-	var level := build_level if tool == "wall" or tool in ["draw_floor", "draw_roof"] else 0.0
+	var level := build_level if tool == "wall" or tool in ["room", "draw_floor", "draw_roof"] else 0.0
 	var hit = ground_point(mouse, level)
 	if terrain_enabled and not top_down and tool.begins_with("terrain_"):
 		var ray := PhysicsRayQueryParameters3D.create(camera.project_ray_origin(mouse), camera.project_ray_origin(mouse)+camera.project_ray_normal(mouse)*500.0, 1)
@@ -861,12 +1186,20 @@ func update_floor_visibility(index: int) -> void:
 		if node is Node3D:
 			node.visible = visible_on_floor
 
+func deselect_all_entities() -> void:
+	end_drag()
+	selection.clear()
+	selection_changed()
+	set_status("Selection cleared.")
+
 func select_visible_entities() -> void:
+	set_tool("select")
 	selection.clear()
 	for index in entities.size():
-		if floor_visible(entities[index]):
+		if floor_visible(entities[index]) and editable(entities[index]):
 			selection.append(index)
 	selection_changed()
+	set_status("Selected %d visible editable objects." % selection.size())
 
 func snap_value(point: Vector2) -> Vector2:
 	if not snap_on:
@@ -1050,9 +1383,11 @@ func draw_overlay() -> void:
 		if index >= entities.size():
 			continue
 		var entity: Dictionary = entities[index]
-		line_box(entity_bounds(index), Color("#ffd24a"))
+		if not selection_bounds_cache.has(index):
+			selection_bounds_cache[index] = entity_bounds(index)
+		line_box(selection_bounds_cache[index], Color("#ffd24a"))
 		any = true
-		if entity.get("k", "prop") != "prop":
+		if selection.size() == 1 and entity.get("k", "prop") != "prop":
 			for point in MAP_LAYOUT.points_of(entity):
 				var base := float(entity.get("y", 0.0)) + 0.1
 				line_between(Vector3(point.x - size, base, point.y), Vector3(point.x + size, base, point.y), Color("#4ae0ff"))
@@ -1068,9 +1403,16 @@ func draw_overlay() -> void:
 			line_between(Vector3(point.x - size, 0.25, point.y), Vector3(point.x + size, 0.25, point.y), Color("#4ae0ff"))
 			line_between(Vector3(point.x, 0.25, point.y - size), Vector3(point.x, 0.25, point.y + size), Color("#4ae0ff"))
 		any = true
+	if tool == "room" and not draft.is_empty() and cursor_valid:
+		var a: Vector2 = draft[0]
+		var b := snap_value(cursor)
+		var corners := [a, Vector2(b.x,a.y), b, Vector2(a.x,b.y), a]
+		for i in range(4):
+			line_between(Vector3(corners[i].x,build_level + 0.05,corners[i].y),Vector3(corners[i+1].x,build_level + 0.05,corners[i+1].y),Color("#7dff6a"))
+		any = true
 	if (tool in ["wall", "road", "border"] or OUTLINE_LABELS.has(tool)) and not draft.is_empty():
 		var half := road_width * 0.5 if tool == "road" else 0.15
-		var level := build_level + 0.04 if tool == "wall" or tool in ["draw_floor", "draw_roof"] else 0.2
+		var level := build_level + 0.04 if tool == "wall" or tool in ["room", "draw_floor", "draw_roof"] else 0.2
 		var points := draft.duplicate()
 		if cursor_valid:
 			points.append(border_position(cursor) if tool == "border" else (outline_snap(cursor) if OUTLINE_LABELS.has(tool) else snap_vertex(cursor)))
@@ -1114,6 +1456,7 @@ func current_layout() -> Dictionary:
 	return result
 
 func refresh_terrain_mesh(collision := true) -> void:
+	selection_bounds_cache.clear()
 	if is_instance_valid(sculpt_mesh):
 		remove_child(sculpt_mesh)
 		sculpt_mesh.queue_free()
@@ -1122,10 +1465,10 @@ func refresh_terrain_mesh(collision := true) -> void:
 	if is_instance_valid(editor_spawns):
 		for marker in editor_spawns.get_children():
 			var at: Vector3 = marker.position
-			marker.position.y = 0.05 + (terrain.height_at(Vector2(at.x,at.z)*map_half/48.0) if terrain_enabled else 0.0)
+			marker.position.y = 0.05 + (terrain.surface_at(Vector2(at.x,at.z)*map_half/48.0) if terrain_enabled else 0.0)
 	if terrain_enabled:
 		terrain.recalculate(entities)
-		sculpt_mesh = terrain.build(self, int(map_half), Color("#485842"), collision)
+		sculpt_mesh = terrain.build(self, int(map_half), Color("#3e554a"), collision)
 		layout_root.set_meta("terrain", terrain)
 	else:
 		layout_root.remove_meta("terrain")
@@ -1138,6 +1481,8 @@ func sculpt_here() -> void:
 	refresh_terrain_mesh(false)
 	for i in entities.size():
 		if entities[i].get("k") == "slab" and entities[i].get("t") == "fill":
+			refresh_ground_visual(i)
+		elif MAP_LAYOUT.TERRAIN.ground_patch(entities[i]):
 			refresh_ground_visual(i)
 		elif entities[i].get("k") == "prop" and not String(entities[i].get("id","")).begins_with("build_") and not MAP_LAYOUT.PONDS.PLANTS.has(entities[i].get("id")):
 			apply_prop(i)
@@ -1157,6 +1502,7 @@ func reset_terrain() -> void:
 	rebuild_perimeter()
 
 func rebuild_all() -> void:
+	selection_bounds_cache.clear()
 	refresh_terrain_mesh()
 	for child in layout_root.get_children():
 		layout_root.remove_child(child)
@@ -1167,6 +1513,7 @@ func rebuild_all() -> void:
 	selection_changed()
 
 func refresh_ground_visual(index:int) -> void:
+	selection_bounds_cache.erase(index)
 	for node in built[index]:
 		if is_instance_valid(node):
 			layout_root.remove_child(node)
@@ -1175,6 +1522,7 @@ func refresh_ground_visual(index:int) -> void:
 	update_floor_visibility(index)
 
 func rebuild_entity(index: int) -> void:
+	selection_bounds_cache.erase(index)
 	if terrain_enabled and (entities[index].get("k") in ["slab", "pond", "road"] or entities[index].get("id") == "build_floor"):
 		rebuild_all()
 		return
@@ -1303,6 +1651,7 @@ func finish_pending_border() -> bool:
 	return tool != "border" or draft.is_empty()
 
 func test_current_map() -> void:
+	finish_terrain_stroke()
 	if finish_pending_border():
 		test_requested.emit(current_layout())
 
@@ -1315,6 +1664,7 @@ func publish_map() -> void:
 	ask("Publish “%s” so anyone can play it?" % title, func(): publish_requested.emit(title, layout))
 
 func save_map() -> void:
+	finish_terrain_stroke()
 	if not finish_pending_border():
 		return
 	var title := name_edit.text.strip_edges()
@@ -1327,6 +1677,8 @@ func save_map() -> void:
 	loaded_title = title
 	dirty = false
 	map_saved.emit(title, layout)
+	if FileAccess.file_exists(RECOVERY_FILE):
+		DirAccess.remove_absolute(RECOVERY_FILE)
 	set_status("%s \"%s\" (%d objects)." % ["Replaced" if replacing else "Saved", title, entities.size()])
 
 func delete_map() -> void:
@@ -1342,7 +1694,8 @@ func delete_map() -> void:
 # --- selection and properties ----------------------------------------------------------------
 
 func selection_changed() -> void:
-	selection.assign(selection.filter(func(index: int): return index < entities.size() and floor_visible(entities[index])))
+	selection_bounds_cache.clear()
+	selection.assign(selection.filter(func(index: int): return index >= 0 and index < entities.size() and floor_visible(entities[index]) and editable(entities[index])))
 	if props_box == null:
 		return
 	suppress_ui = true
@@ -1364,27 +1717,27 @@ func selection_changed() -> void:
 		for key in ["pitch", "roll"]:
 			spin[key][0].visible = kind != "pond"
 			spin[key][1].value = float(entity.get(key, 0.0))
-		spin["y"][1].max_value = maxf(building_max_height(entity), float(entity.get("y", 0.0)))
+		spin["y"][1].max_value = maxf(building_max_height(entity), float(entity.get("y", 0.0))) / 0.3048
 		if kind == "prop":
 			prop_title.text = STREET_PROPS.label_of(String(entity["id"]))[0] + extra
 			for key in ["x", "z", "y", "r", "s"]:
 				spin[key][0].visible = true
-				spin[key][1].value = float(entity.get(key, 1.0 if key == "s" else 0.0))
+				spin[key][1].value = float(entity.get(key, 1.0 if key == "s" else 0.0)) / (0.3048 if key in ["x","y","z"] else 1.0)
 			light_picker.visible = STREET_PROPS.LIGHTS.LABELS.has(entity["id"]) and entity["id"] != "traffic_light"
 			if light_picker.visible:
 				light_picker.select(int(entity.get("light_mode", 0)))
 			if PARTS.WALL_IDS.has(entity["id"]):
 				spin["length"][0].visible = true
-				spin["length"][1].value = float(entity.get("length", 4.0))
+				spin["length"][1].value = float(entity.get("length", 4.0)) / 0.3048
 			if STREET_PROPS.FLAG_PROPS.is_flag(String(entity["id"])):
 				spin["length"][0].visible = true
-				spin["length"][1].min_value = 2.0
-				spin["length"][1].value = float(entity.get("length", STREET_PROPS.FLAG_PROPS.DEFAULT_RADIUS))
-				spin["length"][0].get_child(0).text = "Radius (m)"
+				spin["length"][1].min_value = 2.0 / 0.3048
+				spin["length"][1].value = float(entity.get("length", STREET_PROPS.FLAG_PROPS.DEFAULT_RADIUS)) / 0.3048
+				spin["length"][0].get_child(0).text = "Radius"
 				spin["s"][0].visible = false
 			elif PARTS.WALL_IDS.has(entity["id"]):
 				spin["length"][0].get_child(0).text = "Length"
-				spin["length"][1].min_value = 0.5
+				spin["length"][1].min_value = 0.5 / 0.3048
 			if String(entity["id"]).begins_with("build_"):
 				spin["s"][0].visible = false
 		elif kind == "pond":
@@ -1392,11 +1745,11 @@ func selection_changed() -> void:
 		elif kind == "slab":
 			prop_title.text = {"roof": "Custom roof", "floor": "Custom floor", "fill": "Image fill"}[entity["t"]] + extra
 			spin["y"][0].visible = true
-			spin["y"][1].value = float(entity.get("y", 0.0))
+			spin["y"][1].value = float(entity.get("y", 0.0)) / 0.3048
 		elif kind == "wall":
 			prop_title.text = "Wall (%d points)%s" % [entity["p"].size(), extra]
 			spin["y"][0].visible = true
-			spin["y"][1].value = float(entity.get("y", 0.0))
+			spin["y"][1].value = float(entity.get("y", 0.0)) / 0.3048
 			style_pick.visible = true
 			style_pick.clear()
 			for key in MAP_LAYOUT.WALLS:
@@ -1409,17 +1762,32 @@ func selection_changed() -> void:
 		else:
 			prop_title.text = "Road (%d points)%s" % [entity["p"].size(), extra]
 			spin["s"][0].visible = true
-			spin["s"][1].min_value = 3.0
-			spin["s"][1].max_value = 16.0
-			spin["s"][1].value = float(entity.get("w", 6.0))
+			spin["s"][1].min_value = 3.0 / 0.3048
+			spin["s"][1].suffix = "ft"
+			spin["s"][1].max_value = 16.0 / 0.3048
+			spin["s"][1].value = float(entity.get("w", 6.0)) / 0.3048
 			closed_check.visible = true
 			closed_check.text = "Sidewalks"
 			closed_check.button_pressed = bool(entity.get("walk", true))
 	if not has or entities[selection[0]].get("k", "prop") != "road":
 		spin["s"][1].min_value = 0.3
+		spin["s"][1].suffix = ""
 		spin["s"][1].max_value = 3.0
 		closed_check.text = "Closed loop"
-	info.text = "%d objects on the map" % entities.size()
+	if has:
+		for key in spin:
+			spin[key][0].visible = spin[key][0].visible and common_property(key)
+		style_pick.visible = style_pick.visible and common_property("t")
+		light_picker.visible = light_picker.visible and common_property("light_mode")
+		closed_check.visible = closed_check.visible and common_property("closed")
+		if selection.size() > 1:
+			prop_title.text = "%d objects selected · shared properties only" % selection.size()
+	info.text = "%d objects on the map · %d selected" % [entities.size(), selection.size()]
+	if destruction_label != null:
+		destruction_label.text = destruction_description()
+		glass_picker.visible = not selection.is_empty() and selection.all(func(index: int): return String(entities[index].get("id","")).begins_with("build_window"))
+		if glass_picker.visible:
+			glass_picker.select(["build_window","build_window_glass","build_window_damaged","build_window_reinforced"].find(entities[selection[0]].get("id")))
 	suppress_ui = false
 
 func update_texture_picker() -> void:
@@ -1543,8 +1911,28 @@ func clear_image_fill() -> void:
 		rebuild_entity(index)
 	set_status("Image fill cleared.")
 
+func property_semantic(entity: Dictionary, key: String) -> String:
+	var kind := String(entity.get("k", "prop"))
+	var id := String(entity.get("id", ""))
+	match key:
+		"x", "z", "r": return key if kind == "prop" else ""
+		"y": return "height" if kind in ["prop", "wall", "slab"] else ""
+		"pitch", "roll": return key if kind in ["prop", "slab"] else ""
+		"s": return "road_width" if kind == "road" else ("scale" if kind == "prop" and not id.begins_with("build_") and not STREET_PROPS.FLAG_PROPS.is_flag(id) else "")
+		"t": return "wall_style" if kind == "wall" else ""
+		"closed": return "sidewalks" if kind == "road" else ("closed_wall" if kind == "wall" else "")
+		"length": return "flag_radius" if STREET_PROPS.FLAG_PROPS.is_flag(id) else ("wall_length" if PARTS.WALL_IDS.has(id) else "")
+		"light_mode": return "light_mode" if STREET_PROPS.LIGHTS.LABELS.has(id) and id != "traffic_light" else ""
+	return ""
+
+func common_property(key: String) -> bool:
+	if selection.is_empty() or (selection.size() > 1 and key in ["x", "z"]):
+		return false
+	var semantic := property_semantic(entities[selection[0]], key)
+	return not semantic.is_empty() and selection.all(func(index: int): return property_semantic(entities[index], key) == semantic)
+
 func property_changed(key: String, value) -> void:
-	if suppress_ui or selection.is_empty():
+	if suppress_ui or not common_property(key):
 		return
 	checkpoint()
 	for index in selection:
@@ -1570,6 +1958,7 @@ func property_changed(key: String, value) -> void:
 		selection_changed()
 
 func apply_prop(index: int) -> void:
+	selection_bounds_cache.erase(index)
 	var entity: Dictionary = entities[index]
 	if terrain_enabled and MAP_LAYOUT.TERRAIN.ground_patch(entity):
 		refresh_ground_visual(index)
@@ -1591,6 +1980,19 @@ func apply_prop(index: int) -> void:
 		root.set_meta("keep_radius", float(root.get_meta("keep_radius")) * scl / old_scale)
 
 func delete_selection() -> void:
+	if selection.is_empty():
+		return
+	if selection.size() >= 10:
+		var snapshot := selection.duplicate()
+		ask("Delete %d selected objects? You can undo this action." % snapshot.size(), func():
+			if selection == snapshot:
+				delete_selected_confirmed()
+			else:
+				set_status("Selection changed; deletion cancelled."))
+		return
+	delete_selected_confirmed()
+
+func delete_selected_confirmed() -> void:
 	if selection.is_empty():
 		return
 	checkpoint()
@@ -1731,7 +2133,7 @@ func pick(screen: Vector2) -> int:
 	var road_plane = Plane(Vector3.UP, 0.02).intersects_ray(origin, direction)
 	for index in range(entities.size()):
 		var entity: Dictionary = entities[index]
-		if not floor_visible(entity):
+		if not floor_visible(entity) or not editable(entity):
 			continue
 		var kind := String(entity.get("k", "prop"))
 		var score := INF
@@ -1766,6 +2168,8 @@ func pick(screen: Vector2) -> int:
 	return best
 
 func handle_at(screen: Vector2) -> Array:
+	if selection.size() != 1:
+		return []
 	for index in selection:
 		var entity: Dictionary = entities[index]
 		if entity.get("k", "prop") == "prop":
@@ -1827,7 +2231,7 @@ func handle_mouse_button(event: InputEventMouseButton) -> void:
 				else:
 					finish_draft(false)
 					set_tool("select")
-			elif tool == "place" or tool == "intersection" or OUTLINE_LABELS.has(tool):
+			elif tool == "place" or tool == "intersection" or tool == "room" or OUTLINE_LABELS.has(tool):
 				set_tool("select")
 			elif not top_down:
 				looking = true
@@ -1839,6 +2243,9 @@ func handle_mouse_button(event: InputEventMouseButton) -> void:
 	if event.button_index != MOUSE_BUTTON_LEFT:
 		return
 	if not event.pressed:
+		if left_panning:
+			left_panning = false
+			return
 		finish_terrain_stroke()
 		if border_corner >= 0:
 			finish_border_drag()
@@ -1846,6 +2253,9 @@ func handle_mouse_button(event: InputEventMouseButton) -> void:
 		return
 	get_viewport().gui_release_focus()
 	var mouse := event.position
+	if tool == "pan" or Input.is_physical_key_pressed(KEY_SPACE):
+		left_panning = true
+		return
 	match tool:
 		"terrain_raise", "terrain_lower", "terrain_smooth", "terrain_flatten":
 			if cursor_valid and build_level == 0.0 and dev_images:
@@ -1856,6 +2266,7 @@ func handle_mouse_button(event: InputEventMouseButton) -> void:
 				terrain_tick = 0.0
 				sculpt_here()
 		"select": begin_select(mouse, event)
+		"room": click_room(mouse)
 		"place": place_here()
 		"wall", "road", "draw_floor", "draw_roof", "draw_pond", "draw_fill": add_draft_point(mouse)
 		"border": click_border(mouse)
@@ -1866,7 +2277,7 @@ func handle_mouse_motion(event: InputEventMouseMotion) -> void:
 		fly_yaw -= event.relative.x * 0.003
 		fly_pitch = clampf(fly_pitch - event.relative.y * 0.003, -1.5, 1.5)
 		return
-	if panning:
+	if panning or left_panning:
 		if top_down:
 			var per_pixel := zoom / get_viewport().get_visible_rect().size.y
 			focus -= Vector2(event.relative.x, event.relative.y) * per_pixel
@@ -1889,6 +2300,7 @@ func handle_key(event: InputEventKey) -> void:
 		KEY_3: set_tool("road")
 		KEY_4: set_tool("intersection")
 		KEY_5: set_tool("border")
+		KEY_H: set_tool("pan")
 		KEY_TAB: toggle_view()
 		KEY_G: snap_check.button_pressed = not snap_on
 		KEY_ESCAPE:
@@ -1936,7 +2348,7 @@ func handle_key(event: InputEventKey) -> void:
 # --- select / drag ---------------------------------------------------------------------------
 
 func begin_select(mouse: Vector2, event: InputEventMouseButton) -> void:
-	var handle := handle_at(mouse)
+	var handle := [] if event.shift_pressed else handle_at(mouse)
 	if not handle.is_empty():
 		if event.ctrl_pressed:
 			var entity: Dictionary = entities[handle[0]]
@@ -1969,6 +2381,8 @@ func begin_select(mouse: Vector2, event: InputEventMouseButton) -> void:
 			return
 	var hit := pick(mouse)
 	if hit < 0:
+		if not event.shift_pressed and not event.ctrl_pressed and not event.alt_pressed:
+			left_panning = true
 		if not event.shift_pressed:
 			selection.clear()
 			selection_changed()
@@ -1978,9 +2392,16 @@ func begin_select(mouse: Vector2, event: InputEventMouseButton) -> void:
 			selection.erase(hit)
 		else:
 			selection.append(hit)
-	elif not selection.has(hit):
-		selection = [hit]
+	else:
+		selection.assign([hit])
+		var group = entities[hit].get("editor_group", "")
+		if group != "":
+			for i in entities.size():
+				if i != hit and entities[i].get("editor_group", "") == group and editable(entities[i]) and floor_visible(entities[i]):
+					selection.append(i)
 	selection_changed()
+	if selection.is_empty() or event.shift_pressed:
+		return
 	var level := float(entities[hit].get("y", 0.0))
 	var start = ground_point(mouse, level)
 	if start == null:
@@ -2067,10 +2488,45 @@ func place_here() -> void:
 		fresh["length"] = STREET_PROPS.FLAG_PROPS.DEFAULT_RADIUS
 	var index := add_entity(fresh)
 	selection = [index]
+	if brush_mode and place_id in ["grass_tile","dirt_tile","rubble_tile","tree_sapling","tree_birch","tree_maple","tree_pine","shore_grass","shore_reeds","shore_flowers"]:
+		for n in 4:
+			var copy: Dictionary = fresh.duplicate(true)
+			copy["x"] = clampf(at.x + randf_range(-3.0,3.0), -map_half, map_half)
+			copy["z"] = clampf(at.y + randf_range(-3.0,3.0), -map_half, map_half)
+			copy["r"] = randf_range(0.0,360.0)
+			selection.append(add_entity(copy))
 	selection_changed()
 
 func flag_placed(id: String) -> bool:
 	return entities.any(func(entity: Dictionary): return entity.get("k", "prop") == "prop" and entity.get("id") == id)
+
+func click_room(mouse: Vector2) -> void:
+	var hit = ground_point(mouse, build_level)
+	if hit == null:
+		return
+	var spot := snap_value(Vector2(hit.x, hit.z)).clamp(Vector2(-map_half,-map_half),Vector2(map_half,map_half))
+	if draft.is_empty():
+		draft.append(spot)
+		return
+	var first: Vector2 = draft[0]
+	var lo := Vector2(minf(first.x,spot.x),minf(first.y,spot.y))
+	var hi := Vector2(maxf(first.x,spot.x),maxf(first.y,spot.y))
+	if hi.x-lo.x < 4.0 or hi.y-lo.y < 3.0:
+		set_status("Room needs at least 13 ft wide and 10 ft deep.")
+		return
+	if build_level >= TOP_LEVEL:
+		set_status("Choose a story below the roof level.")
+		return
+	checkpoint()
+	var mid := (lo.x+hi.x)*0.5
+	var gap := 3.0
+	var wall := {"k":"wall","t":"build_wall","y":build_level,"closed":false,"p":[[mid+gap*0.5,lo.y],[hi.x,lo.y],[hi.x,hi.y],[lo.x,hi.y],[lo.x,lo.y],[mid-gap*0.5,lo.y]]}
+	var wall_index := add_entity(wall)
+	var door_index := add_entity({"k":"prop","id":"build_doorway","x":mid,"z":lo.y,"y":build_level,"r":0.0,"s":1.0,"length":gap})
+	selection = [wall_index,door_index]
+	draft.clear()
+	selection_changed()
+	set_status("Room created with doorway. Draw another room or select an object.")
 
 func add_draft_point(mouse: Vector2) -> void:
 	var outline := OUTLINE_LABELS.has(tool)
@@ -2127,6 +2583,9 @@ func set_border(points: PackedVector2Array) -> bool:
 	return true
 
 func finish_draft(commit: bool, closed := false) -> void:
+	if tool == "room":
+		draft.clear()
+		return
 	if tool == "border":
 		if not commit or (not draft.is_empty() and set_border(PackedVector2Array(draft))):
 			draft.clear()
@@ -2176,3 +2635,288 @@ func drop_intersection() -> void:
 			rebuild_entity(index)
 	selection = [first, second]
 	selection_changed()
+
+func change_glass(index: int) -> void:
+	if suppress_ui or selection.is_empty():
+		return
+	checkpoint()
+	for i in selection:
+		if String(entities[i].get("id","")).begins_with("build_window"):
+			entities[i]["id"] = ["build_window","build_window_glass","build_window_damaged","build_window_reinforced"][index]
+	rebuild_all()
+
+func feet_text(meters: float) -> String:
+	var inches := roundi(absf(meters) / 0.0254)
+	return "%s%d ft %d in" % ["-" if meters < 0 else "", floori(inches / 12.0), inches % 12]
+
+func remember_asset(id: String) -> void:
+	recent_ids.erase(id)
+	recent_ids.push_front(id)
+	if recent_ids.size() > 20:
+		recent_ids.pop_back()
+	editor_prefs.set_value("assets","recent",recent_ids)
+	editor_prefs.save(PREF_FILE)
+
+func toggle_favorite() -> void:
+	if place_id.is_empty():
+		set_status("Select an asset first.")
+		return
+	if favorite_ids.has(place_id):
+		favorite_ids.erase(place_id)
+	else:
+		favorite_ids.append(place_id)
+	editor_prefs.set_value("assets","favorites",favorite_ids)
+	editor_prefs.save(PREF_FILE)
+	set_status("Favorites updated.")
+	if category_pick.selected == 0:
+		fill_palette(0)
+
+func editable(entity: Dictionary) -> bool:
+	return not entity.get("editor_locked",false) and (not story_lock or absf(float(entity.get("y",0.0))-build_level)<0.2)
+
+func group_selection() -> void:
+	if selection.size() < 2:
+		return
+	checkpoint()
+	var id := str(Time.get_ticks_usec())
+	for i in selection:
+		entities[i]["editor_group"] = id
+	set_status("Grouped %d objects." % selection.size())
+
+func ungroup_selection() -> void:
+	if selection.is_empty():
+		return
+	checkpoint()
+	for i in selection:
+		entities[i].erase("editor_group")
+
+func lock_selection() -> void:
+	if selection.is_empty():
+		return
+	checkpoint()
+	for i in selection:
+		entities[i]["editor_locked"] = true
+	selection.clear()
+	selection_changed()
+
+func unlock_all() -> void:
+	checkpoint()
+	for entity in entities:
+		entity.erase("editor_locked")
+	set_status("All objects unlocked.")
+
+func align_selection(x_axis: bool) -> void:
+	if selection.size() < 2:
+		return
+	checkpoint()
+	var first := entity_centre(entities[selection[0]])
+	for i in selection:
+		var point := entity_centre(entities[i])
+		shift_entity(entities[i],Vector2(first.x-point.x,0) if x_axis else Vector2(0,first.y-point.y))
+	rebuild_all()
+
+func measure_selection() -> void:
+	if selection.size() < 2:
+		set_status("Select two objects to measure their center distance.")
+		return
+	set_status("Distance: " + feet_text(entity_centre(entities[selection[0]]).distance_to(entity_centre(entities[selection[1]]))))
+
+func replace_selection() -> void:
+	if selection.is_empty():
+		return
+	checkpoint()
+	var count := 0
+	for i in selection:
+		var entity: Dictionary = entities[i]
+		var id := String(entity.get("id",""))
+		if REPLACEMENTS.has(id):
+			entity["id"] = REPLACEMENTS[id]
+			count += 1
+	rebuild_all()
+	set_status("Replaced %d objects with destructible variants." % count)
+
+func destruction_description() -> String:
+	if selection.is_empty():
+		return ""
+	var id := String(entities[selection[0]].get("id",""))
+	if id.begins_with("glass_") or id.begins_with("break_") or id.begins_with("build_window_"):
+		return "Destructible • " + ("Reinforced glass: 3 hits" if id == "build_window_reinforced" else "Material-specific durability")
+	return "Use Replace destructible for supported objects."
+
+func save_template() -> void:
+	if selection.is_empty():
+		return
+	copy_selection()
+	editor_prefs.set_value("templates","latest",clipboard.duplicate(true))
+	editor_prefs.save(PREF_FILE)
+	set_status("Building template saved.")
+
+func place_template() -> void:
+	clipboard = editor_prefs.get_value("templates","latest",[])
+	paste(cursor if cursor_valid else focus)
+
+func write_recovery() -> void:
+	var file := FileAccess.open(RECOVERY_FILE,FileAccess.WRITE)
+	if file != null:
+		file.store_string(JSON.stringify({"title":name_edit.text,"layout":current_layout()}))
+
+func recover_autosave() -> void:
+	if not FileAccess.file_exists(RECOVERY_FILE):
+		set_status("No autosave is available.")
+		return
+	var data = JSON.parse_string(FileAccess.get_file_as_string(RECOVERY_FILE))
+	if data is Dictionary and data.get("layout") is Dictionary:
+		ask("Restore the unsaved editor recovery copy?",func():
+			load_layout(data["layout"],String(data.get("title","Recovered map")))
+			dirty = true)
+
+func editor_command(id: int) -> void:
+	match id:
+		0:
+			var valid := MAP_LAYOUT.valid_published(current_layout())
+			set_status(("Map structure valid" if valid else "Map requires validation") + (" • High object count; performance may suffer" if entities.size() > 350 else " • %d objects" % entities.size()))
+		1: recover_autosave()
+		2: left_panel.visible = not left_panel.visible
+		3: right_panel.visible = not right_panel.visible
+		4,5:
+			var width := clampf(left_panel.offset_right + (30 if id == 4 else -30),230.0,360.0)
+			left_panel.offset_right = width
+			right_panel.offset_left = -width
+			mini_panel.offset_left = -width
+		6:
+			story_lock = not story_lock
+			selection_changed()
+			set_status("Active-story lock " + ("ON" if story_lock else "OFF"))
+		7: export_map_json()
+		8: import_map_json()
+
+# Editor-only visual theme; gameplay menus and map data are unaffected.
+func editor_style(fill: Color, edge: Color, radius: int = 5, inset: int = 7) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = fill
+	style.border_color = edge
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(radius)
+	style.content_margin_left = inset
+	style.content_margin_right = inset
+	style.content_margin_top = inset
+	style.content_margin_bottom = inset
+	return style
+
+func editor_theme() -> Theme:
+	var theme := Theme.new()
+	theme.default_font_size = 14
+	var ink := Color("#e5f1fb")
+	var muted := Color("#9bb5ca")
+	var edge := Color("#42617d")
+	var panel := editor_style(Color("#20364a"), edge, 7, 9)
+	theme.set_stylebox("panel","PanelContainer",panel)
+	for type in ["Button","OptionButton","MenuButton"]:
+		theme.set_stylebox("normal",type,editor_style(Color("#2b455d"),edge,5,5))
+		theme.set_stylebox("hover",type,editor_style(Color("#386382"),Color("#73b8ec"),5,5))
+		theme.set_stylebox("pressed",type,editor_style(Color("#215e91"),Color("#7fcaff"),5,5))
+		theme.set_stylebox("disabled",type,editor_style(Color("#25394a"),Color("#334d62"),5,5))
+		theme.set_stylebox("focus",type,editor_style(Color(0,0,0,0),Color("#8ccfff"),5,5))
+		for color_name in ["font_color","font_hover_color","font_pressed_color","font_focus_color"]:
+			theme.set_color(color_name,type,ink)
+		theme.set_color("font_disabled_color",type,muted.darkened(0.3))
+	theme.set_stylebox("normal","LineEdit",editor_style(Color("#132639"),edge,5,6))
+	theme.set_stylebox("focus","LineEdit",editor_style(Color("#182f44"),Color("#7dc7fb"),5,6))
+	theme.set_color("font_color","LineEdit",ink)
+	theme.set_color("font_placeholder_color","LineEdit",muted)
+	theme.set_color("caret_color","LineEdit",Color("#8ecfff"))
+	theme.set_color("selection_color","LineEdit",Color("#25689b"))
+	theme.set_stylebox("panel","ItemList",editor_style(Color("#14283b"),edge,5,4))
+	theme.set_stylebox("selected","ItemList",editor_style(Color("#225f8e"),Color("#6eb6ed"),5,4))
+	theme.set_stylebox("selected_focus","ItemList",editor_style(Color("#286fa5"),Color("#80c7ff"),5,4))
+	theme.set_color("font_color","ItemList",ink)
+	theme.set_color("font_selected_color","ItemList",Color.WHITE)
+	theme.set_constant("v_separation","ItemList",5)
+	theme.set_constant("icon_margin","ItemList",7)
+	theme.set_color("font_color","Label",ink)
+	theme.set_color("font_color","CheckBox",ink)
+	theme.set_color("font_hover_color","CheckBox",Color("#89c8f4"))
+	theme.set_constant("separation","VBoxContainer",6)
+	theme.set_constant("separation","HBoxContainer",6)
+	theme.set_constant("h_separation","GridContainer",6)
+	theme.set_constant("v_separation","GridContainer",6)
+	theme.set_stylebox("panel","PopupMenu",editor_style(Color("#20364a"),edge,5,6))
+	theme.set_stylebox("hover","PopupMenu",editor_style(Color("#286fa5"),Color("#80c7ff"),4,4))
+	theme.set_color("font_color","PopupMenu",ink)
+	return theme
+
+func style_heading(label: Label) -> void:
+	label.add_theme_font_size_override("font_size",16)
+	label.add_theme_color_override("font_color",Color("#a4d8ff"))
+
+func section_label(parent: Control, value: String) -> void:
+	var label := Label.new()
+	label.text = value
+	label.add_theme_font_size_override("font_size",12)
+	label.add_theme_color_override("font_color",Color("#92b6d4"))
+	parent.add_child(label)
+
+func accent_button(button: Button, color: Color) -> void:
+	button.add_theme_stylebox_override("normal",editor_style(color,color.lightened(0.3),5,6))
+	button.add_theme_stylebox_override("hover",editor_style(color.lightened(0.15),Color("#a5d7fb"),5,6))
+	button.add_theme_stylebox_override("pressed",editor_style(color.darkened(0.12),Color("#8ecfff"),5,6))
+
+func export_map_json() -> void:
+	if not finish_pending_border():
+		return
+	var title := name_edit.text.strip_edges()
+	if title.is_empty():
+		title = "Untitled map"
+	var data := JSON.stringify({"title": title, "layout": current_layout()}, "\t")
+	if OS.has_feature("web"):
+		JavaScriptBridge.download_buffer(data.to_utf8_buffer(), title.validate_filename() + ".json", "application/json")
+		set_status("Exported " + title + " as JSON.")
+	else:
+		var path := "user://" + title.validate_filename() + ".json"
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		if file != null:
+			file.store_string(data)
+			set_status("Exported to " + ProjectSettings.globalize_path(path))
+
+func import_map_json() -> void:
+	if not OS.has_feature("web"):
+		set_status("JSON import is available in the browser editor.")
+		return
+	web_map_callback = JavaScriptBridge.create_callback(receive_map_json)
+	var window := JavaScriptBridge.get_interface("window")
+	window.fdfdImportMap = web_map_callback
+	JavaScriptBridge.eval("""
+		(() => {
+			const receive = window.fdfdImportMap;
+			delete window.fdfdImportMap;
+			const input = document.createElement('input');
+			input.type = 'file';
+			input.accept = '.json,application/json';
+			input.onchange = async () => {
+				const file = input.files?.[0];
+				if (!file) return;
+				if (file.size > 10 * 1024 * 1024) { receive(""); return; }
+				try { receive(await file.text()); } catch (error) { console.error("Map import failed", error); receive(""); }
+			};
+			input.click();
+		})()
+	""", true)
+
+func receive_map_json(args: Array) -> void:
+	if args.size() != 1:
+		return
+	call_deferred("apply_imported_map_json", String(args[0]))
+
+func apply_imported_map_json(data: String) -> void:
+	var parsed = JSON.parse_string(data)
+	if not parsed is Dictionary or not parsed.get("layout") is Dictionary or not MAP_LAYOUT.valid_published(parsed["layout"]):
+		set_status("Invalid map JSON or map exceeds layout limits.")
+		return
+	var title := String(parsed.get("title", "Imported map")).strip_edges().left(40)
+	if title.is_empty():
+		title = "Imported map"
+	var count: int = parsed["layout"]["objects"].size()
+	ask("Open imported map \"%s\" (%d objects)? Current unsaved edits will be replaced. Saved maps remain unchanged." % [title, count], func():
+		load_layout(parsed["layout"], title)
+		dirty = true
+		set_status("Imported %s (%d objects). Use Save map to save it." % [title, entities.size()]))

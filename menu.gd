@@ -39,6 +39,8 @@ var signed_in_email := ""
 var dev_bot: DEV_BOT
 var dev_bot_status := ""
 var dev_save_callback: JavaScriptObject
+var npc_save_callback: JavaScriptObject
+const NPC_PROFILES := preload("res://npc_profiles.gd")
 var frame: VBoxContainer
 var mobile_device := false
 var outfits: OptionButton
@@ -158,7 +160,7 @@ func _ready() -> void:
 	menu_button(header_actions, "Help", show_help, true)
 	account_button = menu_button(header_actions, "Guest", show_drawer.bind("Multiplayer"), true)
 	dev_button = menu_button(header_actions, "DEV", open_dev, true)
-	dev_button.hide()
+	dev_button.visible = can_use_dev()
 	if OS.has_feature("web"):
 		setup_game_updates(header_actions)
 	layout = BoxContainer.new()
@@ -875,7 +877,7 @@ func rotate_showcase(event: InputEvent) -> void:
 		stage.accept_event()
 
 func show_help() -> void:
-	show_info("How to play", "Click the arena to capture the mouse and start the countdown.\n\nSee Settings → Controls for movement, jump, crouch, door, and menu keys. Walk toward a ladder to climb, use forward and back to move on it, and press jump to let go.\n\nThe default mouse controls are left-click to fire and right-click to aim. Change them under Controls → Mouse / Trackpad, or assign keyboard alternatives in Controls. Your marker reloads automatically when empty. Tag every opponent to win. In team matches, teammates have teal diamonds. Timed matches count hits without elimination.\n\nFor mobile, turn on Mobile controls in Settings and rotate to landscape. Move with the left stick and drag the right side to look. Use either FIRE button. Tap a semi-auto for one shot or hold for three. One press on the compact auto fires the current magazine. DOOR appears when you can open or close a nearby door.\n\nEsc releases the mouse.")
+	show_info("How to play", "Click the arena to capture the mouse and start the countdown.\n\nSee Settings → Controls for movement, jump, crouch, door, and menu keys. Walk toward a ladder to climb, use forward and back to move on it, and press jump to let go.\n\nThe default mouse controls are left-click to fire and right-click to aim. Change them under Controls → Mouse / Trackpad, or assign keyboard alternatives in Controls. Your marker reloads automatically when empty. Tag every opponent to win. In team matches, teammates have blue downward triangles. Timed matches count hits without elimination.\n\nFor mobile, turn on Mobile controls in Settings and rotate to landscape. Move with the left stick and drag the right side to look. Use either FIRE button. Tap a semi-auto for one shot or hold for three. One press on the compact auto fires the current magazine. DOOR appears when you can open or close a nearby door.\n\nEsc releases the mouse.")
 
 func show_info(title: String, body: String) -> void:
 	var dialog := AcceptDialog.new()
@@ -1261,8 +1263,7 @@ func open_dev() -> void:
 		dev_bot_status = dev_bot.restore_original()
 		refresh_dev_status(status, test)
 		dialog.reset_size())
-	if not OS.has_feature("web"):
-		menu_button(form, "Import Test Bot GLB", func(): pick_test_bot(status, test))
+	menu_button(form, "Import Test Bot GLB", func(): pick_test_bot(status, test))
 	restore.tooltip_text = "Remove the local roster replacement."
 	refresh_dev_status(status, test)
 	add_child(dialog)
@@ -1278,6 +1279,36 @@ func refresh_dev_status(status: Label, test: Button) -> void:
 		status.text = "%s test replacement · %s personality" % [ROSTER.profile(dev_bot.slot)[0], ROSTER.profile(dev_bot.personality)[2]]
 
 func pick_test_bot(status: Label, test: Button) -> void:
+	if not can_use_dev():
+		return
+	if OS.has_feature("web"):
+		dev_save_callback = JavaScriptBridge.create_callback(func(args: Array):
+			save_web_test_bot(args)
+			if args.size() == 1 and args[0] is JavaScriptObject:
+				dev_bot_status = String(args[0].result)
+			if is_instance_valid(status) and is_instance_valid(test):
+				refresh_dev_status(status, test))
+		var window := JavaScriptBridge.get_interface("window")
+		window.fdfdImportTestBot = dev_save_callback
+		JavaScriptBridge.eval("""
+			(() => {
+				const receive = window.fdfdImportTestBot;
+				delete window.fdfdImportTestBot;
+				const input = document.createElement('input');
+				input.type = 'file';
+				input.accept = '.glb,model/gltf-binary';
+				input.onchange = async () => {
+					const file = input.files?.[0];
+					if (!file) return;
+					try {
+						const data = file.size <= 40 * 1024 * 1024 ? new Uint8Array(await file.arrayBuffer()) : new Uint8Array();
+						receive({data, result: null});
+					} catch (error) { console.error("File read failed", error); }
+				};
+				input.click();
+			})()
+		""", true)
+		return
 	var picker := FileDialog.new()
 	picker.title = "Import roster test bot"
 	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
@@ -1313,6 +1344,19 @@ func save_web_test_bot(args: Array) -> void:
 		dev_bot_status = ""
 	request.result = error
 
+func save_web_npc_profiles(args: Array) -> void:
+	if args.size() != 1 or not args[0] is JavaScriptObject:
+		return
+	var request: JavaScriptObject = args[0]
+	if not can_use_dev():
+		request.result = "DEV access required."
+		return
+	var data := String(request.data)
+	if data.length() > 65536:
+		request.result = "NPC profile data too large."
+		return
+	request.result = NPC_PROFILES.save_profiles(JSON.parse_string(data))
+
 func open_character_editor() -> void:
 	if not can_use_dev():
 		return
@@ -1335,6 +1379,9 @@ func open_character_editor() -> void:
 		dev_save_callback = JavaScriptBridge.create_callback(save_web_test_bot)
 		var window := JavaScriptBridge.get_interface("window")
 		window.fdfdSaveTestBot = dev_save_callback
+		npc_save_callback = JavaScriptBridge.create_callback(save_web_npc_profiles)
+		window.fdfdSaveNpcProfiles = npc_save_callback
+		window.fdfdNpcProfiles = JSON.stringify(NPC_PROFILES.load_profiles())
 		JavaScriptBridge.eval("""
 			((html) => {
 				const dialog = document.createElement('dialog');
@@ -1353,6 +1400,11 @@ func open_character_editor() -> void:
 					return request.result;
 				};
 				delete window.fdfdSaveTestBot;
+				const saveNpcProfiles = window.fdfdSaveNpcProfiles;
+				frame.fdfdNpcProfiles = window.fdfdNpcProfiles;
+				frame.fdfdSaveNpcProfiles = data => { const request = {data, result:null}; saveNpcProfiles(request); if (!request.result) frame.fdfdNpcProfiles = data; return request.result; };
+				delete window.fdfdSaveNpcProfiles;
+				delete window.fdfdNpcProfiles;
 				frame.style.cssText = 'flex:1;width:100%;min-height:0;border:0;';
 				if (document.querySelector('meta[name="field-day-roster-publisher"]')?.content &&
 						window.fieldDayRooms?.read &&
@@ -1410,6 +1462,9 @@ func return_home() -> void:
 	show()
 
 func open_editor() -> void:
+	if OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios") or (OS.has_feature("web") and bool(JavaScriptBridge.eval("matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0"))):
+		show_info("Map editor","Map editing is available on desktop only.")
+		return
 	editor = MAP_EDITOR.new()
 	editor.dev_images = can_use_dev()
 	editor.saved_maps = saved_maps.duplicate(true)
