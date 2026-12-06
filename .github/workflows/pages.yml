@@ -2,11 +2,11 @@ name: Deploy game to GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: [main, stage/paintball-upgrades]
   workflow_dispatch:
 
 concurrency:
-  group: github-pages
+  group: github-pages-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -40,9 +40,14 @@ jobs:
           build="build-${GITHUB_SHA:0:12}"
           site="$RUNNER_TEMP/site"
           export_dir="$site/$build"
-          mkdir -p "$export_dir"
+          mkdir -p "$export_dir" "$site/dev/npc" "$site/dev/npc_models"
+          cp dev/npc/index.html "$site/dev/npc/"
+          cp assets/models/upgrades/civilians/*.glb "$site/dev/npc_models/"
           "$RUNNER_TEMP/godot" --headless --path "$GITHUB_WORKSPACE" --editor --import
-          "$RUNNER_TEMP/godot" --headless --path "$GITHUB_WORKSPACE" --script "$GITHUB_WORKSPACE/.github/scripts/validate_roster.gd"
+          for check in validate_roster validate_editor validate_test_terrain validate_match validate_gameplay validate_npc_profiles; do
+            timeout 120 "$RUNNER_TEMP/godot" --headless --path "$GITHUB_WORKSPACE" --script "$GITHUB_WORKSPACE/.github/scripts/$check.gd" 2>&1 | tee "$RUNNER_TEMP/$check.log"
+            if grep -Eq "SCRIPT ERROR|Failed to load script" "$RUNNER_TEMP/$check.log"; then exit 1; fi
+          done
           "$RUNNER_TEMP/godot" --headless --path "$GITHUB_WORKSPACE" --export-release Web "$export_dir/index.html"
           test -s "$export_dir/index.html"
           test -s "$export_dir/index.wasm"
@@ -81,6 +86,7 @@ jobs:
           path: ${{ runner.temp }}/site
 
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     permissions:
